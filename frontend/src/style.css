@@ -1,0 +1,29 @@
+@import url("https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;600;700&family=Spline+Sans+Mono:wght@400;600&display=swap");
+
+:root {
+    --ink: #1f2933;
+    --muted: #6b7280;
+    --accent: #14b8a6;
+    --panel: #ffffff;
+    --panel-border: rgba(15, 23, 42, 0.08);
+    --shadow: 0 8px 18px rgba(15, 23, 42, 0.08);
+    --font-body: "Space Grotesk", "Trebuchet MS", sans-serif;
+    --font-mono: "Spline Sans Mono", "Courier New", monospace;
+}
+
+* {
+    box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+    height: 100%;
+}
+
+body {
+    margin: 0;
+    font-family: var(--font-body);
+    color: var(--ink);
+    background: #f6f7f4;
+}
