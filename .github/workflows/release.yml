@@ -24,17 +24,14 @@ jobs:
             runner: ubuntu-22.04
             archive: mod-updater-linux-amd64.tar.gz
             build_args: ""
-            package: tar -czf mod-updater-linux-amd64.tar.gz -C build/bin mod-updater
           - os: windows-amd64
             runner: windows-2022
             archive: mod-updater-windows-amd64.zip
             build_args: ""
-            package: Compress-Archive -Path build\\bin\\mod-updater.exe -DestinationPath mod-updater-windows-amd64.zip
           - os: macos-universal
             runner: macos-13
             archive: mod-updater-macos-universal.zip
             build_args: --platform darwin/universal --clean
-            package: ditto -c -k --sequesterRsrc --keepParent build/bin/mod-updater.app mod-updater-macos-universal.zip
 
     steps:
       - name: Checkout
@@ -67,9 +64,20 @@ jobs:
       - name: Build app
         run: wails build ${{ matrix.build_args }}
 
-      - name: Package artifact
-        shell: ${{ runner.os == 'Windows' && 'pwsh' || 'bash' }}
-        run: ${{ matrix.package }}
+      - name: Package Linux artifact
+        if: matrix.runner == 'ubuntu-22.04'
+        shell: bash
+        run: tar -czf mod-updater-linux-amd64.tar.gz -C build/bin mod-updater
+
+      - name: Package Windows artifact
+        if: matrix.runner == 'windows-2022'
+        shell: pwsh
+        run: Compress-Archive -Path build\bin\mod-updater.exe -DestinationPath mod-updater-windows-amd64.zip
+
+      - name: Package macOS artifact
+        if: matrix.runner == 'macos-13'
+        shell: bash
+        run: ditto -c -k --sequesterRsrc --keepParent build/bin/mod-updater.app mod-updater-macos-universal.zip
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
