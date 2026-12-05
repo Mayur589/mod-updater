@@ -447,3 +447,57 @@ func TestListBackupModsAndScanIncludesBackupEntries(t *testing.T) {
 		t.Errorf("expected diagnostics backup inventory of 2, got count=%d mods=%+v", diag.BackupCount, diag.BackupMods)
 	}
 }
+
+func TestBrowseDirectoriesDefaultsToOSConfigRoot(t *testing.T) {
+	tmpHome := t.TempDir()
+	t.Setenv("HOME", tmpHome)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(tmpHome, ".config"))
+	t.Setenv("APPDATA", filepath.Join(tmpHome, "AppData", "Roaming"))
+
+	configRoot := DefaultConfigRootDir()
+	mcRoot := DefaultMinecraftRootDir()
+	modsDir := DefaultMinecraftModsDir()
+	if err := os.MkdirAll(modsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(mcRoot, "saves"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(configRoot, "PrismLauncher"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeTestJar(t, modsDir, "sample.jar", []byte("jar"))
+
+	app := NewApp()
+	listing, err := app.BrowseDirectories("")
+	if err != nil {
+		t.Fatalf("BrowseDirectories empty failed: %v", err)
+	}
+	if listing.CurrentPath != filepath.Clean(configRoot) {
+		t.Errorf("expected start in config root %q, got %q", configRoot, listing.CurrentPath)
+	}
+	if len(listing.Folders) < 1 {
+		t.Fatalf("expected folders in config root, got %+v", listing.Folders)
+	}
+	if len(listing.Shortcuts) < 2 {
+		t.Errorf("expected config/minecraft/home shortcuts, got %+v", listing.Shortcuts)
+	}
+
+	// Navigating into Minecraft root prioritizes "mods" first.
+	mcListing, err := app.BrowseDirectories(mcRoot)
+	if err != nil {
+		t.Fatalf("BrowseDirectories minecraft failed: %v", err)
+	}
+	if len(mcListing.Folders) < 2 || mcListing.Folders[0].Label != "mods" {
+		t.Errorf("expected mods prioritized first in %+v", mcListing.Folders)
+	}
+
+	// Navigating into missing subfolder resolves nearest existing parent.
+	modsListing, err := app.BrowseDirectories(filepath.Join(modsDir, "missing-sub"))
+	if err != nil {
+		t.Fatalf("BrowseDirectories missing sub failed: %v", err)
+	}
+	if modsListing.CurrentPath != filepath.Clean(modsDir) || !modsListing.HasJarFiles {
+		t.Errorf("expected fallback to modsDir %q with HasJarFiles=true, got %+v", modsDir, modsListing)
+	}
+}

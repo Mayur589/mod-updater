@@ -10,10 +10,11 @@ func (a *App) GetDiagnostics() (Diagnostics, error) {
 	}
 
 	diag := Diagnostics{
-		ConfigPath: configPath,
-		GoOS:       runtime.GOOS,
-		GoArch:     runtime.GOARCH,
-		BackupMods: []ModEntry{},
+		ConfigPath:    configPath,
+		ConfigRootDir: DefaultConfigRootDir(),
+		GoOS:          runtime.GOOS,
+		GoArch:        runtime.GOARCH,
+		BackupMods:    []ModEntry{},
 	}
 
 	cfg, err := LoadConfig()

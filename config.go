@@ -30,6 +30,45 @@ func defaultBackupDir(modsDir string) string {
 	return filepath.Join(modsDir, ".mod-updater-backup")
 }
 
+// DefaultConfigRootDir returns the main per-OS application config directory.
+func DefaultConfigRootDir() string {
+	if configRoot, err := os.UserConfigDir(); err == nil && strings.TrimSpace(configRoot) != "" {
+		return configRoot
+	}
+	homeDir, _ := os.UserHomeDir()
+	return homeDir
+}
+
+// DefaultMinecraftRootDir returns the platform default Minecraft folder, if it can be resolved.
+func DefaultMinecraftRootDir() string {
+	modsDir := DefaultMinecraftModsDir()
+	if modsDir == "" {
+		return ""
+	}
+	return filepath.Dir(modsDir)
+}
+
+func resolveExistingDirectory(candidates ...string) string {
+	for _, raw := range candidates {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			continue
+		}
+		dir := filepath.Clean(trimmed)
+		for {
+			if info, err := os.Stat(dir); err == nil && info.IsDir() {
+				return dir
+			}
+			parent := filepath.Dir(dir)
+			if parent == dir {
+				break
+			}
+			dir = parent
+		}
+	}
+	return ""
+}
+
 // DefaultMinecraftModsDir returns the platform default mods folder, if it can be resolved.
 func DefaultMinecraftModsDir() string {
 	homeDir, _ := os.UserHomeDir()

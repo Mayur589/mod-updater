@@ -68,9 +68,25 @@ type UpdateProgress struct {
 	Message string `json:"message"`
 }
 
+// DirectoryShortcut represents a named directory destination or folder entry.
+type DirectoryShortcut struct {
+	Label string `json:"label"`
+	Path  string `json:"path"`
+}
+
+// DirectoryListing describes a browsable directory and its subdirectories.
+type DirectoryListing struct {
+	CurrentPath string              `json:"currentPath"`
+	ParentPath  string              `json:"parentPath"`
+	Folders     []DirectoryShortcut `json:"folders"`
+	Shortcuts   []DirectoryShortcut `json:"shortcuts"`
+	HasJarFiles bool                `json:"hasJarFiles"`
+}
+
 // Diagnostics contains useful info for debugging.
 type Diagnostics struct {
 	ConfigPath    string     `json:"configPath"`
+	ConfigRootDir string     `json:"configRootDir"`
 	GoOS          string     `json:"goOS"`
 	GoArch        string     `json:"goArch"`
 	ModsDir       string     `json:"modsDir"`

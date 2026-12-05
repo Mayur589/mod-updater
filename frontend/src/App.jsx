@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import './App.css';
 import {
+    BrowseDirectories,
     CancelOperation,
     GetConfig,
     SaveConfig,
@@ -173,6 +174,8 @@ function DirectoryField({
     error,
     note,
     noteKind = 'note',
+    headerAction,
+    customBody,
     inputRef,
     onChange,
     onSelect,
@@ -181,32 +184,37 @@ function DirectoryField({
     const tail = formatPathTail(value);
     return (
         <div className="field">
-            <label htmlFor={id}>{label}</label>
-            <div className="input-row">
-                <input
-                    ref={inputRef}
-                    id={id}
-                    type="text"
-                    className="mono-input"
-                    value={value}
-                    title={value}
-                    disabled={disabled}
-                    aria-invalid={Boolean(error)}
-                    aria-describedby={errorId}
-                    onChange={onChange}
-                    placeholder={placeholder}
-                />
-                <button
-                    type="button"
-                    className="browse-button"
-                    title={buttonLabel}
-                    aria-label={buttonLabel}
-                    disabled={disabled}
-                    onClick={onSelect}
-                >
-                    Browse
-                </button>
+            <div className="field-label-row">
+                <label htmlFor={id}>{label}</label>
+                {headerAction}
             </div>
+            {customBody || (
+                <div className="input-row">
+                    <input
+                        ref={inputRef}
+                        id={id}
+                        type="text"
+                        className="mono-input"
+                        value={value}
+                        title={value}
+                        disabled={disabled}
+                        aria-invalid={Boolean(error)}
+                        aria-describedby={errorId}
+                        onChange={onChange}
+                        placeholder={placeholder}
+                    />
+                    <button
+                        type="button"
+                        className="browse-button"
+                        title={buttonLabel}
+                        aria-label={buttonLabel}
+                        disabled={disabled}
+                        onClick={onSelect}
+                    >
+                        Browse
+                    </button>
+                </div>
+            )}
             {tail && (
                 <span className="field-hint" title={value}>
                     Target: {tail}
@@ -263,6 +271,11 @@ function App() {
     const [showBackups, setShowBackups] = useState(false);
     const [savedLocally, setSavedLocally] = useState(false);
     const [copiedShaFile, setCopiedShaFile] = useState('');
+    const [browsingModsFolder, setBrowsingModsFolder] = useState(false);
+    const [folderListing, setFolderListing] = useState(null);
+    const [folderLoading, setFolderLoading] = useState(false);
+    const [folderError, setFolderError] = useState('');
+    const [folderFilter, setFolderFilter] = useState('');
     const [diagnostics, setDiagnostics] = useState(null);
     const [progress, setProgress] = useState({ current: 0, total: 0, message: '' });
 
@@ -365,6 +378,20 @@ function App() {
         });
     }, [scan.mods, searchQuery, statusFilter, isResolvedCurrent, config.targetVersion]);
 
+    const filteredFolders = useMemo(() => {
+        const list = folderListing?.folders || [];
+        const q = folderFilter.trim().toLowerCase();
+        if (!q) return list;
+        return list.filter((entry) => entry.label.toLowerCase().includes(q));
+    }, [folderListing, folderFilter]);
+
+    const looksLikeModsTarget = useMemo(() => {
+        if (!folderListing) return false;
+        return Boolean(
+            folderListing.hasJarFiles || /(?:^|[\\/])mods$/i.test(folderListing.currentPath || '')
+        );
+    }, [folderListing]);
+
     const primaryStep = useMemo(() => {
         if (isScanStale) {
             return 'scan';
@@ -459,8 +486,12 @@ function App() {
                 if (!isBusy && isDirty) {
                     saveConfig();
                 }
-            } else if (event.key === 'Escape' && confirmingUpdate && !isBusy) {
-                setConfirmingUpdate(false);
+            } else if (event.key === 'Escape' && !isBusy) {
+                if (confirmingUpdate) {
+                    setConfirmingUpdate(false);
+                } else if (browsingModsFolder) {
+                    setBrowsingModsFolder(false);
+                }
             } else if (
                 event.key === '/' &&
                 !event.metaKey &&
@@ -572,24 +603,62 @@ function App() {
         }
     };
 
+    const applyDirectoryValue = (key, selectedPath) => {
+        setConfig((prev) => ({ ...prev, [key]: selectedPath }));
+        setFieldErrors((prev) => {
+            if (!prev[key]) return prev;
+            const next = { ...prev };
+            delete next[key];
+            return next;
+        });
+        if (key === 'modsDir') {
+            setStatusFilter('all');
+            setPostUpdateActions({});
+        }
+        clearLocalSaveFeedback();
+        setConfirmingUpdate(false);
+    };
+
+    const loadFolderListing = async (targetDir = '') => {
+        setFolderLoading(true);
+        setFolderError('');
+        try {
+            const listing = await BrowseDirectories(targetDir);
+            setFolderListing(listing);
+            setFolderFilter('');
+        } catch (err) {
+            console.error(err);
+            setFolderError(formatError(err, 'Unable to read folder contents.'));
+        } finally {
+            setFolderLoading(false);
+        }
+    };
+
+    const toggleModsFolderBrowser = async () => {
+        if (isBusy) return;
+        if (browsingModsFolder) {
+            setBrowsingModsFolder(false);
+            return;
+        }
+        setBrowsingModsFolder(true);
+        await loadFolderListing('');
+    };
+
+    const applyModsDirFromBrowser = (selectedPath) => {
+        if (!selectedPath) return;
+        applyDirectoryValue('modsDir', selectedPath);
+        setBrowsingModsFolder(false);
+    };
+
     const selectDirectory = async (title, currentValue, key) => {
         if (isBusy) return;
         try {
             const selected = await SelectDirectory(title, currentValue || '');
             if (selected) {
-                setConfig((prev) => ({ ...prev, [key]: selected }));
-                setFieldErrors((prev) => {
-                    if (!prev[key]) return prev;
-                    const next = { ...prev };
-                    delete next[key];
-                    return next;
-                });
+                applyDirectoryValue(key, selected);
                 if (key === 'modsDir') {
-                    setStatusFilter('all');
-                    setPostUpdateActions({});
+                    setBrowsingModsFolder(false);
                 }
-                clearLocalSaveFeedback();
-                setConfirmingUpdate(false);
             }
         } catch (err) {
             console.error(err);
@@ -607,8 +676,9 @@ function App() {
             errors.targetVersion = 'Enter a target Minecraft version (e.g. 1.21.1).';
         }
         setFieldErrors(errors);
-        if (errors.modsDir && modsDirRef.current) {
-            modsDirRef.current.focus();
+        if (errors.modsDir) {
+            if (browsingModsFolder) setBrowsingModsFolder(false);
+            if (modsDirRef.current) modsDirRef.current.focus();
         } else if (errors.targetVersion && targetVersionRef.current) {
             targetVersionRef.current.focus();
         }
@@ -862,12 +932,143 @@ function App() {
                             label="Mods folder"
                             value={config.modsDir}
                             placeholder="/path/to/.minecraft/mods"
-                            buttonLabel="Choose mods folder"
+                            buttonLabel="Choose mods folder from OS config root"
                             disabled={isBusy}
                             error={fieldErrors.modsDir}
                             inputRef={modsDirRef}
+                            headerAction={
+                                <button
+                                    type="button"
+                                    className="field-mode-btn"
+                                    aria-expanded={browsingModsFolder}
+                                    disabled={isBusy}
+                                    onClick={toggleModsFolderBrowser}
+                                >
+                                    {browsingModsFolder ? 'Type path' : 'Browse folders'}
+                                </button>
+                            }
+                            customBody={
+                                browsingModsFolder ? (
+                                    <div className="folder-browser" role="region" aria-label="Mods folder navigator">
+                                        <div className="folder-shortcuts">
+                                            {(folderListing?.shortcuts || []).map((shortcut) => (
+                                                <button
+                                                    key={shortcut.path}
+                                                    type="button"
+                                                    className={`folder-shortcut-btn ${
+                                                        folderListing?.currentPath === shortcut.path ? 'active' : ''
+                                                    }`}
+                                                    disabled={isBusy || folderLoading}
+                                                    onClick={() => loadFolderListing(shortcut.path)}
+                                                >
+                                                    {shortcut.label}
+                                                </button>
+                                            ))}
+                                            {folderListing?.parentPath && (
+                                                <button
+                                                    type="button"
+                                                    className="folder-shortcut-btn"
+                                                    disabled={isBusy || folderLoading}
+                                                    onClick={() => loadFolderListing(folderListing.parentPath)}
+                                                >
+                                                    Up
+                                                </button>
+                                            )}
+                                        </div>
+
+                                        <div className="folder-current" title={folderListing?.currentPath || ''}>
+                                            <span className="folder-current-path mono">
+                                                {folderListing?.currentPath || 'Loading OS config folder...'}
+                                            </span>
+                                            {folderListing?.hasJarFiles && (
+                                                <span className="folder-mods-badge">.jar files</span>
+                                            )}
+                                        </div>
+
+                                        {folderError && (
+                                            <p className="field-error" role="alert">
+                                                {folderError}
+                                            </p>
+                                        )}
+
+                                        <input
+                                            type="search"
+                                            className="folder-filter-input"
+                                            value={folderFilter}
+                                            disabled={isBusy}
+                                            onChange={(e) => setFolderFilter(e.target.value)}
+                                            placeholder="Filter subfolders..."
+                                            aria-label="Filter subfolders"
+                                        />
+
+                                        <ul className="folder-list" aria-label="Subfolders">
+                                            {folderLoading ? (
+                                                <li className="folder-empty">Reading directory...</li>
+                                            ) : filteredFolders.length === 0 ? (
+                                                <li className="folder-empty">
+                                                    {folderListing?.folders?.length
+                                                        ? 'No matching subfolders.'
+                                                        : 'No subfolders inside this directory.'}
+                                                </li>
+                                            ) : (
+                                                filteredFolders.map((entry) => {
+                                                    const isMods = entry.label.toLowerCase() === 'mods';
+                                                    return (
+                                                        <li key={entry.path} className="folder-entry">
+                                                            <button
+                                                                type="button"
+                                                                className="folder-entry-btn"
+                                                                disabled={isBusy}
+                                                                onClick={() => loadFolderListing(entry.path)}
+                                                            >
+                                                                <span className="folder-entry-name">{entry.label}</span>
+                                                                {isMods && <span className="folder-mods-badge">mods</span>}
+                                                            </button>
+                                                            {isMods && (
+                                                                <button
+                                                                    type="button"
+                                                                    className="ghost folder-pick-btn"
+                                                                    disabled={isBusy}
+                                                                    onClick={() => applyModsDirFromBrowser(entry.path)}
+                                                                >
+                                                                    Select
+                                                                </button>
+                                                            )}
+                                                        </li>
+                                                    );
+                                                })
+                                            )}
+                                        </ul>
+
+                                        <div className="folder-browser-footer">
+                                            <button
+                                                type="button"
+                                                className={looksLikeModsTarget ? 'primary' : 'secondary'}
+                                                disabled={isBusy || folderLoading || !folderListing?.currentPath}
+                                                onClick={() => applyModsDirFromBrowser(folderListing?.currentPath)}
+                                            >
+                                                Use this folder
+                                            </button>
+                                            <button
+                                                type="button"
+                                                className="ghost"
+                                                disabled={isBusy}
+                                                onClick={() =>
+                                                    selectDirectory(
+                                                        'Select mods folder',
+                                                        folderListing?.currentPath || '',
+                                                        'modsDir'
+                                                    )
+                                                }
+                                            >
+                                                OS Dialog
+                                            </button>
+                                        </div>
+                                    </div>
+                                ) : null
+                            }
                             onChange={updateConfig('modsDir')}
-                            onSelect={() => selectDirectory('Select mods folder', config.modsDir, 'modsDir')}
+                            onSelect={() => selectDirectory('Select mods folder', '', 'modsDir')}
                         />
 
                         <DirectoryField
