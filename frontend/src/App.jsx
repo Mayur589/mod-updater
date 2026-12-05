@@ -10,6 +10,50 @@ const loaderOptions = [
 
 const emptyScan = { mods: [], errors: [] };
 
+function DirectoryField({ id, label, value, placeholder, buttonLabel, onChange, onSelect }) {
+    return (
+        <div className="field">
+            <label htmlFor={id}>{label}</label>
+            <div className="input-row">
+                <input
+                    id={id}
+                    type="text"
+                    value={value}
+                    onChange={onChange}
+                    placeholder={placeholder}
+                />
+                <button
+                    type="button"
+                    className="icon-button"
+                    onClick={onSelect}
+                >
+                    <span className="sr-only">{buttonLabel}</span>
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                        <path d="M10 4l2 2h8a2 2 0 0 1 2 2v9a3 3 0 0 1-3 3H5a3 3 0 0 1-3-3V6a2 2 0 0 1 2-2h6zm11 8H3v5a1 1 0 0 0 1 1h15a1 1 0 0 0 1-1v-5z" />
+                    </svg>
+                </button>
+            </div>
+        </div>
+    );
+}
+
+function ErrorList({ title, errors }) {
+    if (errors.length === 0) {
+        return null;
+    }
+
+    return (
+        <div className="errors">
+            <h3>{title}</h3>
+            <ul>
+                {errors.map((error, index) => (
+                    <li key={`${error}-${index}`}>{error}</li>
+                ))}
+            </ul>
+        </div>
+    );
+}
+
 function App() {
     const [config, setConfig] = useState({
         modsDir: '',
@@ -28,16 +72,15 @@ function App() {
     const [diagnostics, setDiagnostics] = useState(null);
     const [progress, setProgress] = useState({ current: 0, total: 0, message: '' });
 
-    function refreshDiagnostics() {
-        GetDiagnostics()
-            .then((info) => {
-                if (info) {
-                    setDiagnostics(info);
-                }
-            })
-            .catch((err) => {
-                console.error(err);
-            });
+    async function refreshDiagnostics() {
+        try {
+            const info = await GetDiagnostics();
+            if (info) {
+                setDiagnostics(info);
+            }
+        } catch (err) {
+            console.error(err);
+        }
     }
 
     useEffect(() => {
@@ -195,51 +238,25 @@ function App() {
                         </button>
                     </div>
 
-                    <div className="field">
-                        <label htmlFor="modsDir">Mods folder</label>
-                        <div className="input-row">
-                            <input
-                                id="modsDir"
-                                type="text"
-                                value={config.modsDir}
-                                onChange={updateConfig('modsDir')}
-                                placeholder="/path/to/.minecraft/mods"
-                            />
-                            <button
-                                type="button"
-                                className="icon-button"
-                                onClick={() => selectDirectory('Select mods folder', config.modsDir, 'modsDir')}
-                            >
-                                <span className="sr-only">Choose mods folder</span>
-                                <svg viewBox="0 0 24 24" aria-hidden="true">
-                                    <path d="M10 4l2 2h8a2 2 0 0 1 2 2v9a3 3 0 0 1-3 3H5a3 3 0 0 1-3-3V6a2 2 0 0 1 2-2h6zm11 8H3v5a1 1 0 0 0 1 1h15a1 1 0 0 0 1-1v-5z" />
-                                </svg>
-                            </button>
-                        </div>
-                    </div>
+                    <DirectoryField
+                        id="modsDir"
+                        label="Mods folder"
+                        value={config.modsDir}
+                        placeholder="/path/to/.minecraft/mods"
+                        buttonLabel="Choose mods folder"
+                        onChange={updateConfig('modsDir')}
+                        onSelect={() => selectDirectory('Select mods folder', config.modsDir, 'modsDir')}
+                    />
 
-                    <div className="field">
-                        <label htmlFor="backupDir">Backup folder</label>
-                        <div className="input-row">
-                            <input
-                                id="backupDir"
-                                type="text"
-                                value={config.backupDir}
-                                onChange={updateConfig('backupDir')}
-                                placeholder="/path/to/backup"
-                            />
-                            <button
-                                type="button"
-                                className="icon-button"
-                                onClick={() => selectDirectory('Select backup folder', config.backupDir, 'backupDir')}
-                            >
-                                <span className="sr-only">Choose backup folder</span>
-                                <svg viewBox="0 0 24 24" aria-hidden="true">
-                                    <path d="M10 4l2 2h8a2 2 0 0 1 2 2v9a3 3 0 0 1-3 3H5a3 3 0 0 1-3-3V6a2 2 0 0 1 2-2h6zm11 8H3v5a1 1 0 0 0 1 1h15a1 1 0 0 0 1-1v-5z" />
-                                </svg>
-                            </button>
-                        </div>
-                    </div>
+                    <DirectoryField
+                        id="backupDir"
+                        label="Backup folder"
+                        value={config.backupDir}
+                        placeholder="/path/to/backup"
+                        buttonLabel="Choose backup folder"
+                        onChange={updateConfig('backupDir')}
+                        onSelect={() => selectDirectory('Select backup folder', config.backupDir, 'backupDir')}
+                    />
 
                     <div className="field-group">
                         <div className="field">
@@ -330,16 +347,7 @@ function App() {
                         )}
                     </div>
 
-                    {scan.errors.length > 0 && (
-                        <div className="errors">
-                            <h3>Scan errors</h3>
-                            <ul>
-                                {scan.errors.map((error) => (
-                                    <li key={error}>{error}</li>
-                                ))}
-                            </ul>
-                        </div>
-                    )}
+                    <ErrorList title="Scan errors" errors={scan.errors} />
 
                     {updateResult.actions.length > 0 && (
                         <div className="updates">
@@ -355,16 +363,7 @@ function App() {
                         </div>
                     )}
 
-                    {updateResult.errors.length > 0 && (
-                        <div className="errors">
-                            <h3>Update errors</h3>
-                            <ul>
-                                {updateResult.errors.map((error) => (
-                                    <li key={error}>{error}</li>
-                                ))}
-                            </ul>
-                        </div>
-                    )}
+                    <ErrorList title="Update errors" errors={updateResult.errors} />
                 </section>
 
                 <section className="panel full">
