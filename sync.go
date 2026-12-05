@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/sha1"
 	"encoding/hex"
 	"errors"
@@ -38,6 +39,16 @@ func (s *ModSync) Scan(modsDir string) (ScanResult, error) {
 
 // Resolve scans the mods folder and resolves current and compatible target versions.
 func (s *ModSync) Resolve(cfg AppConfig) (ScanResult, error) {
+	return s.ResolveProgress(context.Background(), cfg, nil)
+}
+
+// ResolveContext scans the mods folder and resolves versions until completion or ctx cancellation.
+func (s *ModSync) ResolveContext(ctx context.Context, cfg AppConfig) (ScanResult, error) {
+	return s.ResolveProgress(ctx, cfg, nil)
+}
+
+// ResolveProgress scans the mods folder and emits per-mod progress while resolving versions.
+func (s *ModSync) ResolveProgress(ctx context.Context, cfg AppConfig, onProgress ProgressFunc) (ScanResult, error) {
 	if s.catalog == nil {
 		return ScanResult{}, errors.New("mod catalog is not configured")
 	}
@@ -47,8 +58,19 @@ func (s *ModSync) Resolve(cfg AppConfig) (ScanResult, error) {
 		return ScanResult{}, err
 	}
 
+	total := len(result.Mods)
+	if total == 0 {
+		emitProgress(onProgress, 0, 0, "No mods found to check")
+		return result, nil
+	}
+
 	for i := range result.Mods {
+		if err := ctx.Err(); err != nil {
+			emitProgress(onProgress, i, total, "Compatibility check canceled")
+			return result, err
+		}
 		mod := &result.Mods[i]
+		emitProgress(onProgress, i+1, total, "Checking "+mod.FileName)
 
 		current, latest, notFound, err := s.resolveModVersion(*mod, cfg)
 		if notFound {
@@ -81,11 +103,17 @@ func (s *ModSync) Resolve(cfg AppConfig) (ScanResult, error) {
 		}
 	}
 
+	emitProgress(onProgress, total, total, "Compatibility check complete")
 	return result, nil
 }
 
 // Update resolves mods against the target config and updates, backs up, or restores .jar files.
 func (s *ModSync) Update(cfg AppConfig, onProgress ProgressFunc) (UpdateResult, error) {
+	return s.UpdateContext(context.Background(), cfg, onProgress)
+}
+
+// UpdateContext resolves and applies mod updates/backups/restores until completion or ctx cancellation.
+func (s *ModSync) UpdateContext(ctx context.Context, cfg AppConfig, onProgress ProgressFunc) (UpdateResult, error) {
 	if s.catalog == nil {
 		return UpdateResult{}, errors.New("mod catalog is not configured")
 	}
@@ -132,6 +160,10 @@ func (s *ModSync) Update(cfg AppConfig, onProgress ProgressFunc) (UpdateResult, 
 
 	step := 0
 	for _, mod := range modsResult.Mods {
+		if err := ctx.Err(); err != nil {
+			emitProgress(onProgress, step, total, "Update canceled")
+			return result, err
+		}
 		step++
 		emitProgress(onProgress, step, total, "Processing "+mod.FileName)
 		action, errMsg := s.applyModUpdate(mod, cfg)
@@ -144,6 +176,10 @@ func (s *ModSync) Update(cfg AppConfig, onProgress ProgressFunc) (UpdateResult, 
 	}
 
 	for _, mod := range backupResult.Mods {
+		if err := ctx.Err(); err != nil {
+			emitProgress(onProgress, step, total, "Update canceled")
+			return result, err
+		}
 		step++
 		emitProgress(onProgress, step, total, "Restoring "+mod.FileName)
 		action, errMsg := s.applyBackupRestore(mod, cfg)
@@ -394,4 +430,38 @@ func selectDownloadFile(version modrinthVersion) (modrinthFile, error) {
 	}
 
 	return version.Files[0], nil
+}
+
+func listBackupMods(cfg AppConfig) []ModEntry {
+	dir := cfg.BackupDir
+	if dir == "" {
+		dir = defaultBackupDir(cfg.ModsDir)
+	}
+	if strings.TrimSpace(dir) == "" {
+		return []ModEntry{}
+	}
+
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return []ModEntry{}
+	}
+
+	backups := make([]ModEntry, 0)
+	for _, entry := range entries {
+		if entry.IsDir() || strings.ToLower(filepath.Ext(entry.Name())) != ".jar" {
+			continue
+		}
+
+		name := entry.Name()
+		var size int64
+		if info, infoErr := entry.Info(); infoErr == nil {
+			size = info.Size()
+		}
+		backups = append(backups, ModEntry{
+			FileName: name,
+			Path:     filepath.Join(dir, name),
+			Size:     size,
+		})
+	}
+	return backups
 }

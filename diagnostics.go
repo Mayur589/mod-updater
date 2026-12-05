@@ -4,24 +4,31 @@ import "runtime"
 
 // GetDiagnostics returns environment and config details for debugging.
 func (a *App) GetDiagnostics() (Diagnostics, error) {
-	cfg, err := LoadConfig()
-	if err != nil {
-		return Diagnostics{}, err
-	}
-
 	configPath, err := configFilePath()
 	if err != nil {
 		configPath = ""
 	}
 
-	return Diagnostics{
-		ConfigPath:    configPath,
-		GoOS:          runtime.GOOS,
-		GoArch:        runtime.GOARCH,
-		ModsDir:       cfg.ModsDir,
-		BackupDir:     cfg.BackupDir,
-		TargetVersion: cfg.TargetVersion,
-		Loader:        cfg.Loader,
-		AutoRestore:   cfg.AutoRestore,
-	}, nil
+	diag := Diagnostics{
+		ConfigPath: configPath,
+		GoOS:       runtime.GOOS,
+		GoArch:     runtime.GOARCH,
+		BackupMods: []ModEntry{},
+	}
+
+	cfg, err := LoadConfig()
+	if err != nil {
+		// Return environment and config path even when config.json cannot be parsed.
+		return diag, nil
+	}
+
+	diag.ModsDir = cfg.ModsDir
+	diag.BackupDir = cfg.BackupDir
+	diag.TargetVersion = cfg.TargetVersion
+	diag.Loader = cfg.Loader
+	diag.AutoRestore = cfg.AutoRestore
+	backups := listBackupMods(cfg)
+	diag.BackupMods = backups
+	diag.BackupCount = len(backups)
+	return diag, nil
 }

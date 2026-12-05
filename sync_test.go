@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/sha1"
 	"encoding/hex"
 	"errors"
@@ -304,5 +305,145 @@ func TestModSyncUpdatePropagatesScanErrorsAndCleansTmp(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(modsDir, "fail-dl.jar")); err != nil {
 		t.Errorf("expected original jar preserved on download failure: %v", err)
+	}
+}
+
+func TestModSyncCancelContext(t *testing.T) {
+	modsDir := t.TempDir()
+	_, h1 := writeTestJar(t, modsDir, "one.jar", []byte("1"))
+	_, h2 := writeTestJar(t, modsDir, "two.jar", []byte("2"))
+
+	ctx, cancel := context.WithCancel(context.Background())
+	catalog := &cancelingCatalog{
+		fakeCatalog: &fakeCatalog{
+			byHash: map[string]*modrinthVersion{
+				h1: {ID: "v1", ProjectID: "p1", VersionNumber: "1.0"},
+				h2: {ID: "v2", ProjectID: "p2", VersionNumber: "1.0"},
+			},
+		},
+		onFirstLookup: cancel,
+	}
+
+	sync := NewModSync(catalog)
+	var resolveProgress []UpdateProgress
+	res, err := sync.ResolveProgress(ctx, AppConfig{ModsDir: modsDir}, func(current, total int, message string) {
+		resolveProgress = append(resolveProgress, UpdateProgress{Current: current, Total: total, Message: message})
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled from ResolveProgress, got %v", err)
+	}
+	if len(res.Mods) != 2 {
+		t.Fatalf("expected scanned mods slice preserved on cancel, got %d", len(res.Mods))
+	}
+	if len(resolveProgress) == 0 || resolveProgress[0].Total != 2 {
+		t.Fatalf("expected resolve progress events, got %+v", resolveProgress)
+	}
+
+	ctx2, cancel2 := context.WithCancel(context.Background())
+	catalog.calls = 0
+	catalog.onFirstLookup = cancel2
+	_, err = sync.UpdateContext(ctx2, AppConfig{
+		ModsDir:       modsDir,
+		BackupDir:     filepath.Join(t.TempDir(), "backup"),
+		TargetVersion: "1.21.1",
+		Loader:        LoaderFabric,
+	}, nil)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled from UpdateContext, got %v", err)
+	}
+}
+
+type cancelingCatalog struct {
+	*fakeCatalog
+	onFirstLookup func()
+	calls         int
+}
+
+func (c *cancelingCatalog) VersionByHash(hash string) (*modrinthVersion, error) {
+	c.calls++
+	res, err := c.fakeCatalog.VersionByHash(hash)
+	if c.calls == 1 && c.onFirstLookup != nil {
+		c.onFirstLookup()
+	}
+	return res, err
+}
+
+func TestGetDiagnosticsSurvivesInvalidConfig(t *testing.T) {
+	tmpHome := t.TempDir()
+	t.Setenv("HOME", tmpHome)
+	t.Setenv("XDG_CONFIG_HOME", tmpHome)
+
+	cfgPath, err := configFilePath()
+	if err != nil {
+		t.Fatalf("configFilePath failed: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Dir(cfgPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cfgPath, []byte("{broken json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	app := NewApp()
+	diag, err := app.GetDiagnostics()
+	if err != nil {
+		t.Fatalf("expected GetDiagnostics to recover with path/env, got %v", err)
+	}
+	if diag.ConfigPath != cfgPath {
+		t.Errorf("expected ConfigPath %q, got %q", cfgPath, diag.ConfigPath)
+	}
+	if diag.GoOS == "" || diag.GoArch == "" {
+		t.Errorf("expected GoOS/GoArch populated, got %q/%q", diag.GoOS, diag.GoArch)
+	}
+}
+
+func TestListBackupModsAndScanIncludesBackupEntries(t *testing.T) {
+	tmpHome := t.TempDir()
+	t.Setenv("HOME", tmpHome)
+	t.Setenv("XDG_CONFIG_HOME", tmpHome)
+
+	modsDir := filepath.Join(tmpHome, "mods")
+	if err := os.MkdirAll(modsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	backupDir := defaultBackupDir(modsDir)
+	if err := os.MkdirAll(backupDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeTestJar(t, modsDir, "active.jar", []byte("active"))
+	writeTestJar(t, backupDir, "b-staged.jar", []byte("backup-b"))
+	writeTestJar(t, backupDir, "a-staged.jar", []byte("backup-a"))
+	if err := os.WriteFile(filepath.Join(backupDir, "notes.txt"), []byte("ignore"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := AppConfig{
+		ModsDir:       modsDir,
+		TargetVersion: "1.21.1",
+		Loader:        LoaderFabric,
+		AutoRestore:   true,
+	}
+	if err := SaveConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	app := NewApp()
+	scanRes, err := app.ScanMods()
+	if err != nil {
+		t.Fatalf("ScanMods failed: %v", err)
+	}
+	if scanRes.BackupCount != 2 || len(scanRes.BackupMods) != 2 {
+		t.Fatalf("expected 2 backup jars, got count=%d mods=%+v", scanRes.BackupCount, scanRes.BackupMods)
+	}
+	if scanRes.BackupMods[0].FileName != "a-staged.jar" || scanRes.BackupMods[1].FileName != "b-staged.jar" {
+		t.Errorf("unexpected backup jar names/order: %+v", scanRes.BackupMods)
+	}
+
+	diag, err := app.GetDiagnostics()
+	if err != nil {
+		t.Fatalf("GetDiagnostics failed: %v", err)
+	}
+	if diag.BackupCount != 2 || len(diag.BackupMods) != 2 {
+		t.Errorf("expected diagnostics backup inventory of 2, got count=%d mods=%+v", diag.BackupCount, diag.BackupMods)
 	}
 }

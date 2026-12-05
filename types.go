@@ -70,18 +70,22 @@ type UpdateProgress struct {
 
 // Diagnostics contains useful info for debugging.
 type Diagnostics struct {
-	ConfigPath    string `json:"configPath"`
-	GoOS          string `json:"goOS"`
-	GoArch        string `json:"goArch"`
-	ModsDir       string `json:"modsDir"`
-	BackupDir     string `json:"backupDir"`
-	TargetVersion string `json:"targetVersion"`
-	Loader        Loader `json:"loader"`
-	AutoRestore   bool   `json:"autoRestore"`
+	ConfigPath    string     `json:"configPath"`
+	GoOS          string     `json:"goOS"`
+	GoArch        string     `json:"goArch"`
+	ModsDir       string     `json:"modsDir"`
+	BackupDir     string     `json:"backupDir"`
+	TargetVersion string     `json:"targetVersion"`
+	Loader        Loader     `json:"loader"`
+	AutoRestore   bool       `json:"autoRestore"`
+	BackupCount   int        `json:"backupCount"`
+	BackupMods    []ModEntry `json:"backupMods"`
 }
 
 // ScanResult contains the list of scanned mods and non-fatal errors.
 type ScanResult struct {
-	Mods   []ModEntry `json:"mods"`
-	Errors []string   `json:"errors"`
+	Mods        []ModEntry `json:"mods"`
+	Errors      []string   `json:"errors"`
+	BackupCount int        `json:"backupCount"`
+	BackupMods  []ModEntry `json:"backupMods"`
 }
