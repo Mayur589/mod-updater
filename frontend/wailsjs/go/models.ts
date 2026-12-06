@@ -20,6 +20,141 @@ export namespace main {
 	        this.autoRestore = source["autoRestore"];
 	    }
 	}
+	export class ConfigValidation {
+	    normalized: AppConfig;
+	    backupMatchesMods: boolean;
+	    backupOutsideMods: boolean;
+	    backupNote: string;
+	    backupNoteKind: string;
+	    targetVersionWarning: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new ConfigValidation(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.normalized = this.convertValues(source["normalized"], AppConfig);
+	        this.backupMatchesMods = source["backupMatchesMods"];
+	        this.backupOutsideMods = source["backupOutsideMods"];
+	        this.backupNote = source["backupNote"];
+	        this.backupNoteKind = source["backupNoteKind"];
+	        this.targetVersionWarning = source["targetVersionWarning"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class Diagnostics {
+	    configPath: string;
+	    configRootDir: string;
+	    goOS: string;
+	    goArch: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new Diagnostics(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.configPath = source["configPath"];
+	        this.configRootDir = source["configRootDir"];
+	        this.goOS = source["goOS"];
+	        this.goArch = source["goArch"];
+	    }
+	}
+	export class DirectoryShortcut {
+	    label: string;
+	    path: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new DirectoryShortcut(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.label = source["label"];
+	        this.path = source["path"];
+	    }
+	}
+	export class DirectoryListing {
+	    currentPath: string;
+	    parentPath: string;
+	    folders: DirectoryShortcut[];
+	    shortcuts: DirectoryShortcut[];
+	    hasJarFiles: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new DirectoryListing(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.currentPath = source["currentPath"];
+	        this.parentPath = source["parentPath"];
+	        this.folders = this.convertValues(source["folders"], DirectoryShortcut);
+	        this.shortcuts = this.convertValues(source["shortcuts"], DirectoryShortcut);
+	        this.hasJarFiles = source["hasJarFiles"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	
+	export class MissingDependency {
+	    projectId: string;
+	    projectName: string;
+	    versionId: string;
+	    versionNumber: string;
+	    fileName: string;
+	    requiredBy: string[];
+	    error?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new MissingDependency(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.projectId = source["projectId"];
+	        this.projectName = source["projectName"];
+	        this.versionId = source["versionId"];
+	        this.versionNumber = source["versionNumber"];
+	        this.fileName = source["fileName"];
+	        this.requiredBy = source["requiredBy"];
+	        this.error = source["error"];
+	    }
+	}
 	export class ModrinthUpdate {
 	    versionId: string;
 	    name: string;
@@ -104,134 +239,6 @@ export namespace main {
 		    return a;
 		}
 	}
-	export class Diagnostics {
-	    configPath: string;
-	    configRootDir: string;
-	    goOS: string;
-	    goArch: string;
-	    modsDir: string;
-	    backupDir: string;
-	    targetVersion: string;
-	    loader: string;
-	    autoRestore: boolean;
-	    backupCount: number;
-	    backupMods: ModEntry[];
-	
-	    static createFrom(source: any = {}) {
-	        return new Diagnostics(source);
-	    }
-	
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.configPath = source["configPath"];
-	        this.configRootDir = source["configRootDir"];
-	        this.goOS = source["goOS"];
-	        this.goArch = source["goArch"];
-	        this.modsDir = source["modsDir"];
-	        this.backupDir = source["backupDir"];
-	        this.targetVersion = source["targetVersion"];
-	        this.loader = source["loader"];
-	        this.autoRestore = source["autoRestore"];
-	        this.backupCount = source["backupCount"];
-	        this.backupMods = this.convertValues(source["backupMods"], ModEntry);
-	    }
-	
-		convertValues(a: any, classs: any, asMap: boolean = false): any {
-		    if (!a) {
-		        return a;
-		    }
-		    if (a.slice && a.map) {
-		        return (a as any[]).map(elem => this.convertValues(elem, classs));
-		    } else if ("object" === typeof a) {
-		        if (asMap) {
-		            for (const key of Object.keys(a)) {
-		                a[key] = new classs(a[key]);
-		            }
-		            return a;
-		        }
-		        return new classs(a);
-		    }
-		    return a;
-		}
-	}
-	export class DirectoryShortcut {
-	    label: string;
-	    path: string;
-	
-	    static createFrom(source: any = {}) {
-	        return new DirectoryShortcut(source);
-	    }
-	
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.label = source["label"];
-	        this.path = source["path"];
-	    }
-	}
-	export class DirectoryListing {
-	    currentPath: string;
-	    parentPath: string;
-	    folders: DirectoryShortcut[];
-	    shortcuts: DirectoryShortcut[];
-	    hasJarFiles: boolean;
-	
-	    static createFrom(source: any = {}) {
-	        return new DirectoryListing(source);
-	    }
-	
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.currentPath = source["currentPath"];
-	        this.parentPath = source["parentPath"];
-	        this.folders = this.convertValues(source["folders"], DirectoryShortcut);
-	        this.shortcuts = this.convertValues(source["shortcuts"], DirectoryShortcut);
-	        this.hasJarFiles = source["hasJarFiles"];
-	    }
-	
-		convertValues(a: any, classs: any, asMap: boolean = false): any {
-		    if (!a) {
-		        return a;
-		    }
-		    if (a.slice && a.map) {
-		        return (a as any[]).map(elem => this.convertValues(elem, classs));
-		    } else if ("object" === typeof a) {
-		        if (asMap) {
-		            for (const key of Object.keys(a)) {
-		                a[key] = new classs(a[key]);
-		            }
-		            return a;
-		        }
-		        return new classs(a);
-		    }
-		    return a;
-		}
-	}
-	
-	export class MissingDependency {
-	    projectId: string;
-	    projectName: string;
-	    versionId: string;
-	    versionNumber: string;
-	    fileName: string;
-	    requiredBy: string[];
-	    error?: string;
-	
-	    static createFrom(source: any = {}) {
-	        return new MissingDependency(source);
-	    }
-	
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.projectId = source["projectId"];
-	        this.projectName = source["projectName"];
-	        this.versionId = source["versionId"];
-	        this.versionNumber = source["versionNumber"];
-	        this.fileName = source["fileName"];
-	        this.requiredBy = source["requiredBy"];
-	        this.error = source["error"];
-	    }
-	}
-	
 	
 	
 	export class ScanResult {

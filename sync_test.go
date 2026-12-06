@@ -484,12 +484,37 @@ func TestListBackupModsAndScanIncludesBackupEntries(t *testing.T) {
 		t.Errorf("unexpected backup jar names/order: %+v", scanRes.BackupMods)
 	}
 
+	backups, err := app.GetBackups()
+	if err != nil {
+		t.Fatalf("GetBackups failed: %v", err)
+	}
+	if len(backups) != 2 || backups[0].FileName != "a-staged.jar" {
+		t.Errorf("expected GetBackups to return 2 backup jars, got %+v", backups)
+	}
+
 	diag, err := app.GetDiagnostics()
 	if err != nil {
 		t.Fatalf("GetDiagnostics failed: %v", err)
 	}
-	if diag.BackupCount != 2 || len(diag.BackupMods) != 2 {
-		t.Errorf("expected diagnostics backup inventory of 2, got count=%d mods=%+v", diag.BackupCount, diag.BackupMods)
+	if diag.GoOS == "" || diag.GoArch == "" || diag.ConfigRootDir == "" {
+		t.Errorf("expected slim runtime diagnostics populated, got %+v", diag)
+	}
+}
+
+func TestValidateConfigRules(t *testing.T) {
+	same := ValidateConfig(AppConfig{ModsDir: "/tmp/mods/", BackupDir: "/tmp/mods"})
+	if !same.BackupMatchesMods || same.BackupNoteKind != "warning" {
+		t.Errorf("expected BackupMatchesMods warning, got %+v", same)
+	}
+
+	outside := ValidateConfig(AppConfig{ModsDir: "/tmp/mods", BackupDir: "/tmp/other-backup", TargetVersion: "26.3"})
+	if !outside.BackupOutsideMods || outside.BackupNoteKind != "note" || outside.TargetVersionWarning != "" {
+		t.Errorf("unexpected validation for outside backup + 26.3: %+v", outside)
+	}
+
+	badVer := ValidateConfig(AppConfig{ModsDir: "/tmp/mods", TargetVersion: "not-a-version"})
+	if badVer.TargetVersionWarning == "" {
+		t.Errorf("expected target version format warning, got %+v", badVer)
 	}
 }
 

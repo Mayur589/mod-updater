@@ -76,21 +76,23 @@ func (a *App) SaveConfig(cfg AppConfig) error {
 	return SaveConfig(cfg)
 }
 
-// ScanMods reads the mods folder and returns file metadata and hashes.
+// GetBackups returns the list of staged .jar entries in the configured backup folder.
+func (a *App) GetBackups() ([]ModEntry, error) {
+	cfg, err := LoadConfig()
+	if err != nil {
+		return []ModEntry{}, err
+	}
+	return a.sync.Backups(cfg), nil
+}
+
+// ScanMods reads the mods folder and returns file metadata, hashes, and backup inventory.
 func (a *App) ScanMods() (ScanResult, error) {
 	cfg, err := LoadConfig()
 	if err != nil {
 		return ScanResult{}, err
 	}
 
-	res, err := a.sync.Scan(cfg.ModsDir)
-	if err != nil {
-		return ScanResult{}, err
-	}
-	backups := listBackupMods(cfg)
-	res.BackupMods = backups
-	res.BackupCount = len(backups)
-	return res, nil
+	return a.sync.ScanConfig(cfg)
 }
 
 // ResolveMods scans the mods directory and resolves Modrinth matches by hash.
@@ -106,14 +108,7 @@ func (a *App) ResolveMods() (ScanResult, error) {
 	}
 	defer finish()
 
-	res, err := a.sync.ResolveProgress(opCtx, cfg, a.emitUpdateProgress)
-	if err != nil {
-		return res, err
-	}
-	backups := listBackupMods(cfg)
-	res.BackupMods = backups
-	res.BackupCount = len(backups)
-	return res, nil
+	return a.sync.ResolveProgress(opCtx, cfg, a.emitUpdateProgress)
 }
 
 // UpdateMods resolves Modrinth versions and updates or backs up mods for the target version.

@@ -84,19 +84,22 @@ type DirectoryListing struct {
 	HasJarFiles bool                `json:"hasJarFiles"`
 }
 
-// Diagnostics contains useful info for debugging.
+// ConfigValidation reports non-blocking path and target configuration warnings.
+type ConfigValidation struct {
+	Normalized           AppConfig `json:"normalized"`
+	BackupMatchesMods    bool      `json:"backupMatchesMods"`
+	BackupOutsideMods    bool      `json:"backupOutsideMods"`
+	BackupNote           string    `json:"backupNote"`
+	BackupNoteKind       string    `json:"backupNoteKind"`
+	TargetVersionWarning string    `json:"targetVersionWarning"`
+}
+
+// Diagnostics contains runtime environment and config path info for debugging.
 type Diagnostics struct {
-	ConfigPath    string     `json:"configPath"`
-	ConfigRootDir string     `json:"configRootDir"`
-	GoOS          string     `json:"goOS"`
-	GoArch        string     `json:"goArch"`
-	ModsDir       string     `json:"modsDir"`
-	BackupDir     string     `json:"backupDir"`
-	TargetVersion string     `json:"targetVersion"`
-	Loader        Loader     `json:"loader"`
-	AutoRestore   bool       `json:"autoRestore"`
-	BackupCount   int        `json:"backupCount"`
-	BackupMods    []ModEntry `json:"backupMods"`
+	ConfigPath    string `json:"configPath"`
+	ConfigRootDir string `json:"configRootDir"`
+	GoOS          string `json:"goOS"`
+	GoArch        string `json:"goArch"`
 }
 
 // MissingDependency describes a required Modrinth dependency missing from the mods folder.

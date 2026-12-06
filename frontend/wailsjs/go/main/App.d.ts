@@ -6,6 +6,8 @@ export function BrowseDirectories(arg1:string):Promise<main.DirectoryListing>;
 
 export function CancelOperation():Promise<void>;
 
+export function GetBackups():Promise<Array<main.ModEntry>>;
+
 export function GetConfig():Promise<main.AppConfig>;
 
 export function GetDiagnostics():Promise<main.Diagnostics>;
@@ -21,3 +23,5 @@ export function ScanMods():Promise<main.ScanResult>;
 export function SelectDirectory(arg1:string,arg2:string):Promise<string>;
 
 export function UpdateMods():Promise<main.UpdateResult>;
+
+export function ValidateConfig(arg1:main.AppConfig):Promise<main.ConfigValidation>;

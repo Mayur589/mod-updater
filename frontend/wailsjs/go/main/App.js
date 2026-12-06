@@ -10,6 +10,10 @@ export function CancelOperation() {
   return window['go']['main']['App']['CancelOperation']();
 }
 
+export function GetBackups() {
+  return window['go']['main']['App']['GetBackups']();
+}
+
 export function GetConfig() {
   return window['go']['main']['App']['GetConfig']();
 }
@@ -40,4 +44,8 @@ export function SelectDirectory(arg1, arg2) {
 
 export function UpdateMods() {
   return window['go']['main']['App']['UpdateMods']();
+}
+
+export function ValidateConfig(arg1) {
+  return window['go']['main']['App']['ValidateConfig'](arg1);
 }

@@ -3,6 +3,7 @@ import './App.css';
 import {
     BrowseDirectories,
     CancelOperation,
+    GetBackups,
     GetConfig,
     GetDiagnostics,
     InstallDependencies,
@@ -11,6 +12,7 @@ import {
     ScanMods,
     SelectDirectory,
     UpdateMods,
+    ValidateConfig,
 } from '../wailsjs/go/main/App';
 import { EventsOff, EventsOn } from '../wailsjs/runtime/runtime';
 
@@ -98,26 +100,6 @@ function formatPathTail(path) {
 
 function normalizeDirPath(dir) {
     return (dir || '').trim().replace(/[\\/]+$/, '');
-}
-
-function isOutsideModsFolder(modsDir, backupDir) {
-    const m = normalizeDirPath(modsDir);
-    const b = normalizeDirPath(backupDir);
-    if (!m || !b) return false;
-    return !(b === m || b.startsWith(`${m}/`) || b.startsWith(`${m}\\`));
-}
-
-function isSameFolder(a, b) {
-    const na = normalizeDirPath(a);
-    const nb = normalizeDirPath(b);
-    return na !== '' && nb !== '' && na === nb;
-}
-
-function getTargetVersionWarning(version) {
-    const trimmed = (version || '').trim();
-    if (!trimmed) return '';
-    const looksValid = /^(\d+\.\d+(?:\.\d+)?(?:-(?:pre|rc)\d+)?|\d{2}w\d{2}[a-z])$/i.test(trimmed);
-    return looksValid ? '' : 'Expected a Minecraft version like 26.3 or 1.21.4.';
 }
 
 function mapActionsToMods(mods, actions, prevFileNames) {
@@ -297,6 +279,13 @@ function App() {
     const [folderLoading, setFolderLoading] = useState(false);
     const [folderError, setFolderError] = useState('');
     const [folderFilter, setFolderFilter] = useState('');
+    const [initialBackups, setInitialBackups] = useState([]);
+    const [configValidation, setConfigValidation] = useState({
+        backupMatchesMods: false,
+        backupNote: '',
+        backupNoteKind: 'note',
+        targetVersionWarning: '',
+    });
     const [diagnostics, setDiagnostics] = useState(null);
     const [progress, setProgress] = useState({ current: 0, total: 0, message: '' });
 
@@ -328,12 +317,12 @@ function App() {
 
     const backupMods = useMemo(() => {
         if (hasScanned) return scan.backupMods || [];
-        return diagnostics?.backupMods || [];
-    }, [hasScanned, scan.backupMods, diagnostics?.backupMods]);
+        return initialBackups;
+    }, [hasScanned, scan.backupMods, initialBackups]);
 
     const backupCount = hasScanned
         ? scan.backupCount ?? backupMods.length
-        : diagnostics?.backupCount ?? backupMods.length;
+        : initialBackups.length;
 
     const missingDeps = useMemo(
         () => (isResolvedCurrent ? scan.missingDependencies || [] : []),
@@ -344,31 +333,17 @@ function App() {
         [missingDeps]
     );
 
-    const backupFolderConflict = useMemo(
-        () => isSameFolder(config.modsDir, config.backupDir),
-        [config.modsDir, config.backupDir]
+    const backupFolderConflict = Boolean(configValidation?.backupMatchesMods);
+
+    const backupFolderFeedback = useMemo(
+        () => ({
+            text: configValidation?.backupNote || '',
+            kind: configValidation?.backupNoteKind || 'note',
+        }),
+        [configValidation]
     );
 
-    const backupFolderFeedback = useMemo(() => {
-        if (backupFolderConflict) {
-            return {
-                text: 'Backup folder matches Mods folder — incompatible mods would remain in mods.',
-                kind: 'warning',
-            };
-        }
-        if (isOutsideModsFolder(config.modsDir, config.backupDir)) {
-            return {
-                text: 'Backup folder is outside the selected Mods folder.',
-                kind: 'note',
-            };
-        }
-        return { text: '', kind: 'note' };
-    }, [backupFolderConflict, config.modsDir, config.backupDir]);
-
-    const targetVersionWarning = useMemo(
-        () => getTargetVersionWarning(config.targetVersion),
-        [config.targetVersion]
-    );
+    const targetVersionWarning = configValidation?.targetVersionWarning || '';
 
     const hasConfigWarning =
         !config.modsDir.trim() ||
@@ -486,6 +461,15 @@ function App() {
         }
     }
 
+    async function refreshInitialBackups() {
+        try {
+            const list = await GetBackups();
+            setInitialBackups(Array.isArray(list) ? list : []);
+        } catch (err) {
+            console.error(err);
+        }
+    }
+
     useEffect(() => {
         let active = true;
         (async () => {
@@ -508,7 +492,7 @@ function App() {
                 }
             } finally {
                 if (active) {
-                    await refreshDiagnostics();
+                    await Promise.all([refreshDiagnostics(), refreshInitialBackups()]);
                 }
             }
         })();
@@ -517,6 +501,20 @@ function App() {
             active = false;
         };
     }, []);
+
+    useEffect(() => {
+        let active = true;
+        ValidateConfig(config)
+            .then((validation) => {
+                if (active && validation) {
+                    setConfigValidation(validation);
+                }
+            })
+            .catch(() => {});
+        return () => {
+            active = false;
+        };
+    }, [config]);
 
     useEffect(() => {
         const handler = (payload) => {
@@ -639,7 +637,9 @@ function App() {
         const synced = persisted ? { ...emptyConfig, ...persisted } : nextConfig;
         setConfig(synced);
         setSavedConfig(synced);
-        await refreshDiagnostics();
+        if (!hasScanned) {
+            await refreshInitialBackups();
+        }
         return synced;
     };
 
@@ -778,7 +778,6 @@ function App() {
             setHasScanned(true);
             setScannedModsDir(normalizeDirPath(activeCfg.modsDir));
             clearResolvedState();
-            await refreshDiagnostics();
             const count = result?.mods?.length ?? 0;
             setStatus(`Scan complete: ${pluralize(count, 'mod')} found.`);
         } catch (err) {
@@ -816,7 +815,6 @@ function App() {
             setResolvedKey(resolveKeyForConfig(activeCfg));
             setResolvedTargetVersion(normalizeConfigValues(activeCfg).targetVersion);
             setStatusFilter('all');
-            await refreshDiagnostics();
             const count = result?.mods?.length ?? 0;
             setStatus(`Compatibility check complete: ${pluralize(count, 'mod')} checked.`);
         } catch (err) {
@@ -862,7 +860,6 @@ function App() {
             } catch (resolveErr) {
                 console.error(resolveErr);
             }
-            await refreshDiagnostics();
             setStatus('Dependencies installed.');
         } catch (err) {
             console.error(err);
@@ -937,7 +934,6 @@ function App() {
             } catch (scanErr) {
                 console.error(scanErr);
             }
-            await refreshDiagnostics();
             setStatus('Update finished.');
         } catch (err) {
             console.error(err);
@@ -1867,15 +1863,15 @@ function App() {
                                     </div>
                                     <div className="diag-item">
                                         <span className="diag-label">Saved loader</span>
-                                        <span className="diag-value">{diagnostics.loader || '—'}</span>
+                                        <span className="diag-value">{savedConfig.loader || '—'}</span>
                                     </div>
                                     <div className="diag-item">
                                         <span className="diag-label">Saved target version</span>
-                                        <span className="diag-value mono">{diagnostics.targetVersion || '—'}</span>
+                                        <span className="diag-value mono">{savedConfig.targetVersion || '—'}</span>
                                     </div>
                                     <div className="diag-item">
                                         <span className="diag-label">Auto-restore</span>
-                                        <span className="diag-value">{diagnostics.autoRestore ? 'On' : 'Off'}</span>
+                                        <span className="diag-value">{savedConfig.autoRestore ? 'On' : 'Off'}</span>
                                     </div>
                                 </div>
                             ) : (

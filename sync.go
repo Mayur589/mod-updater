@@ -51,9 +51,24 @@ func NewModSync(catalog ModCatalog) *ModSync {
 	return &ModSync{catalog: catalog}
 }
 
-// Scan reads the mods folder and returns file metadata and SHA-1 hashes.
+// Scan reads the mods folder and returns file metadata, hashes, and default backup inventory.
 func (s *ModSync) Scan(modsDir string) (ScanResult, error) {
-	return scanModsDir(modsDir, false)
+	return s.ScanConfig(AppConfig{ModsDir: modsDir})
+}
+
+// ScanConfig reads the configured mods folder and attaches staged backup jar inventory.
+func (s *ModSync) ScanConfig(cfg AppConfig) (ScanResult, error) {
+	res, err := scanModsDir(cfg.ModsDir, false)
+	if err != nil {
+		return ScanResult{}, err
+	}
+	attachBackupInventory(&res, cfg)
+	return res, nil
+}
+
+// Backups lists staged .jar files in the configured backup directory.
+func (s *ModSync) Backups(cfg AppConfig) []ModEntry {
+	return listBackupMods(cfg)
 }
 
 // Resolve scans the mods folder and resolves current and compatible target versions.
@@ -72,7 +87,7 @@ func (s *ModSync) ResolveProgress(ctx context.Context, cfg AppConfig, onProgress
 		return ScanResult{}, errors.New("mod catalog is not configured")
 	}
 
-	result, err := scanModsDir(cfg.ModsDir, false)
+	result, err := s.ScanConfig(cfg)
 	if err != nil {
 		return ScanResult{}, err
 	}
@@ -160,9 +175,7 @@ func (s *ModSync) UpdateContext(ctx context.Context, cfg AppConfig, onProgress P
 	if strings.TrimSpace(cfg.ModsDir) == "" {
 		return UpdateResult{}, errors.New("mods directory is not set")
 	}
-	if cfg.BackupDir == "" {
-		cfg.BackupDir = defaultBackupDir(cfg.ModsDir)
-	}
+	cfg.BackupDir = resolveBackupDir(cfg.ModsDir, cfg.BackupDir)
 
 	if err := os.MkdirAll(cfg.BackupDir, 0o755); err != nil {
 		return UpdateResult{}, err
@@ -1017,11 +1030,17 @@ func selectDownloadFile(version modrinthVersion) (modrinthFile, error) {
 	return version.Files[0], nil
 }
 
-func listBackupMods(cfg AppConfig) []ModEntry {
-	dir := cfg.BackupDir
-	if dir == "" {
-		dir = defaultBackupDir(cfg.ModsDir)
+func attachBackupInventory(res *ScanResult, cfg AppConfig) {
+	if res == nil {
+		return
 	}
+	backups := listBackupMods(cfg)
+	res.BackupMods = backups
+	res.BackupCount = len(backups)
+}
+
+func listBackupMods(cfg AppConfig) []ModEntry {
+	dir := resolveBackupDir(cfg.ModsDir, cfg.BackupDir)
 	if strings.TrimSpace(dir) == "" {
 		return []ModEntry{}
 	}
