@@ -1,10 +1,15 @@
 package main
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
 	"crypto/sha1"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,8 +20,10 @@ import (
 type fakeCatalog struct {
 	byHash   map[string]*modrinthVersion
 	hashErr  map[string]error
-	latest   map[string]*modrinthVersion
-	latestErr map[string]error
+	versions map[string][]modrinthVersion
+	verErr   map[string]error
+	projects map[string]modrinthProject
+	byID     map[string]*modrinthVersion
 	files    map[string][]byte
 	dlErr    map[string]error
 }
@@ -32,12 +39,50 @@ func (f *fakeCatalog) VersionByHash(hash string) (*modrinthVersion, error) {
 	return v, nil
 }
 
-func (f *fakeCatalog) LatestCompatibleVersion(projectID, gameVersion string, loader Loader) (*modrinthVersion, error) {
+func (f *fakeCatalog) VersionByID(id string) (*modrinthVersion, error) {
+	if v, ok := f.byID[id]; ok {
+		return v, nil
+	}
+	return nil, ErrModrinthNotFound
+}
+
+func (f *fakeCatalog) ProjectVersions(projectID, gameVersion string, loader Loader) ([]modrinthVersion, error) {
 	key := projectID + "|" + gameVersion + "|" + string(loader)
-	if err := f.latestErr[key]; err != nil {
+	if err := f.verErr[key]; err != nil {
 		return nil, err
 	}
-	return f.latest[key], nil
+	return f.versions[key], nil
+}
+
+func (f *fakeCatalog) ProjectsByIDs(ids []string) (map[string]modrinthProject, error) {
+	out := make(map[string]modrinthProject, len(ids))
+	for _, id := range ids {
+		if p, ok := f.projects[id]; ok {
+			out[id] = p
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeCatalog) VersionFabricMeta(v modrinthVersion, localPath string) (*fabricModMeta, error) {
+	if strings.TrimSpace(localPath) != "" {
+		if meta, err := readFabricModMetaFile(localPath); err == nil {
+			return meta, nil
+		}
+	}
+	file, err := selectDownloadFile(v)
+	if err != nil {
+		return nil, nil
+	}
+	data, ok := f.files[file.URL]
+	if !ok {
+		return nil, nil
+	}
+	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		return nil, err
+	}
+	return readFabricModMetaFromZip(zr)
 }
 
 func (f *fakeCatalog) downloadFile(url string, destPath string) error {
@@ -104,9 +149,9 @@ func TestModSyncResolve(t *testing.T) {
 			h1: {ID: "v1", ProjectID: "p1", Name: "Mod One", VersionNumber: "1.0.0"},
 			h2: {ID: "v2", ProjectID: "p2", Name: "Mod Two", VersionNumber: "2.0.0"},
 		},
-		latest: map[string]*modrinthVersion{
-			"p1|1.21.1|fabric": {ID: "v1-new", ProjectID: "p1", Name: "Mod One", VersionNumber: "1.1.0"},
-			"p2|1.21.1|fabric": {ID: "v2", ProjectID: "p2", Name: "Mod Two", VersionNumber: "2.0.0"},
+		versions: map[string][]modrinthVersion{
+			"p1|1.21.1|fabric": {{ID: "v1-new", ProjectID: "p1", Name: "Mod One", VersionNumber: "1.1.0"}},
+			"p2|1.21.1|fabric": {{ID: "v2", ProjectID: "p2", Name: "Mod Two", VersionNumber: "2.0.0"}},
 		},
 	}
 
@@ -169,21 +214,21 @@ func TestModSyncUpdateAndRestore(t *testing.T) {
 			hIncompat:  {ID: "d1", ProjectID: "pd", VersionNumber: "1.0", DatePublished: tMid},
 			hRestore:   {ID: "f0", ProjectID: "pf", VersionNumber: "0.9", DatePublished: tOld},
 		},
-		latest: map[string]*modrinthVersion{
-			"pa|1.21.1|fabric": {
+		versions: map[string][]modrinthVersion{
+			"pa|1.21.1|fabric": {{
 				ID: "a2", ProjectID: "pa", VersionNumber: "1.1", DatePublished: tNew,
 				Files: []modrinthFile{{URL: "https://example.test/a-1.1.jar", Filename: "a-update-1.1.jar", Primary: true}},
-			},
-			"pb|1.21.1|fabric": {
+			}},
+			"pb|1.21.1|fabric": {{
 				ID: "b1", ProjectID: "pb", VersionNumber: "1.5", DatePublished: tMid,
 				Files: []modrinthFile{{URL: "https://example.test/b-1.5.jar", Filename: "b-downgrade-1.5.jar", Primary: true}},
-			},
-			"pc|1.21.1|fabric": {ID: "c1", ProjectID: "pc", VersionNumber: "1.0", DatePublished: tMid},
+			}},
+			"pc|1.21.1|fabric": {{ID: "c1", ProjectID: "pc", VersionNumber: "1.0", DatePublished: tMid}},
 			"pd|1.21.1|fabric": nil,
-			"pf|1.21.1|fabric": {
+			"pf|1.21.1|fabric": {{
 				ID: "f1", ProjectID: "pf", VersionNumber: "1.2", DatePublished: tNew,
 				Files: []modrinthFile{{URL: "https://example.test/f-1.2.jar", Filename: "f-restored-1.2.jar", Primary: true}},
-			},
+			}},
 		},
 		files: map[string][]byte{
 			"https://example.test/a-1.1.jar": []byte("a-1.1"),
@@ -273,11 +318,11 @@ func TestModSyncUpdatePropagatesScanErrorsAndCleansTmp(t *testing.T) {
 		byHash: map[string]*modrinthVersion{
 			hFail: {ID: "v1", ProjectID: "p1", VersionNumber: "1.0"},
 		},
-		latest: map[string]*modrinthVersion{
-			"p1|1.21.1|fabric": {
+		versions: map[string][]modrinthVersion{
+			"p1|1.21.1|fabric": {{
 				ID: "v2", ProjectID: "p1", VersionNumber: "2.0",
 				Files: []modrinthFile{{URL: "https://example.test/fail.jar", Filename: "fail-dl-2.0.jar", Primary: true}},
-			},
+			}},
 		},
 		dlErr: map[string]error{
 			"https://example.test/fail.jar": errors.New("network timeout"),
@@ -499,5 +544,282 @@ func TestBrowseDirectoriesDefaultsToOSConfigRoot(t *testing.T) {
 	}
 	if modsListing.CurrentPath != filepath.Clean(modsDir) || !modsListing.HasJarFiles {
 		t.Errorf("expected fallback to modsDir %q with HasJarFiles=true, got %+v", modsDir, modsListing)
+	}
+}
+
+func makeFabricJarBytes(t *testing.T, meta fabricModJSON, paddingBytes int) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	w, err := zw.Create("fabric.mod.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.NewEncoder(w).Encode(meta); err != nil {
+		t.Fatal(err)
+	}
+	if paddingBytes > 0 {
+		pw, err := zw.Create("assets/pad.bin")
+		if err != nil {
+			t.Fatal(err)
+		}
+		pad := make([]byte, paddingBytes)
+		state := uint32(1)
+		for i := range pad {
+			state = state*1664525 + 1013904223
+			pad[i] = byte(state >> 24)
+		}
+		if _, err := pw.Write(pad); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func TestFabricVersionPredicateAndHTTPRangeZip(t *testing.T) {
+	if !matchesFabricConstraints("1.11.7+mc26.3", []string{"<=1.12.0"}) {
+		t.Errorf("expected 1.11.7+mc26.3 to match <=1.12.0")
+	}
+	if matchesFabricConstraints("1.11.7+mc26.3", []string{"<=1.11.2"}) {
+		t.Errorf("expected 1.11.7+mc26.3 NOT to match <=1.11.2")
+	}
+	if !matchesFabricConstraints("0.9.2+mc26.3", []string{"0.9.x"}) {
+		t.Errorf("expected 0.9.2+mc26.3 to match 0.9.x")
+	}
+	if !matchesFabricConstraints("0.9.4-beta.3+mc26.3", []string{">=0.9.4-beta.1 <0.10.0"}) {
+		t.Errorf("expected beta prerelease comparison to pass")
+	}
+
+	// Build a >256KB incompressible zip to exercise explicit HTTP 206 byte-range reads.
+	jarBytes := makeFabricJarBytes(t, fabricModJSON{
+		ID:      "sodium",
+		Version: "0.9.2+mc26.3",
+		Breaks:  map[string]fabricConstraintList{"iris": {"<=1.11.2"}},
+	}, 320*1024)
+
+	rangeRequests := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Range") != "" {
+			rangeRequests++
+		}
+		http.ServeContent(w, r, "sodium.jar", time.Now(), bytes.NewReader(jarBytes))
+	}))
+	defer srv.Close()
+
+	client := NewModrinthClient()
+	meta, err := client.VersionFabricMeta(modrinthVersion{
+		ID:    "bAZQdGpg",
+		Files: []modrinthFile{{URL: srv.URL + "/sodium.jar", Filename: "sodium.jar", Primary: true}},
+	}, "")
+	if err != nil {
+		t.Fatalf("VersionFabricMeta range fetch failed: %v", err)
+	}
+	if meta == nil || meta.ID != "sodium" || meta.Version != "0.9.2+mc26.3" {
+		t.Fatalf("unexpected fabric meta: %+v", meta)
+	}
+	if rangeRequests == 0 {
+		t.Errorf("expected HTTP Range requests to be used for >256KB jar")
+	}
+}
+
+func TestModSyncSolvesSodiumIrisCompatibilityConflict(t *testing.T) {
+	modsDir := t.TempDir()
+	backupDir := filepath.Join(t.TempDir(), "backup")
+	now := time.Date(2026, 12, 5, 18, 0, 0, 0, time.UTC)
+
+	sodiumBetaBytes := makeFabricJarBytes(t, fabricModJSON{
+		ID:      "sodium",
+		Version: "0.9.4-beta.3+mc26.3",
+		Breaks:  map[string]fabricConstraintList{"iris": {"<=1.12.0"}},
+	}, 0)
+	sodium093Bytes := makeFabricJarBytes(t, fabricModJSON{
+		ID:      "sodium",
+		Version: "0.9.3+mc26.3",
+		Breaks:  map[string]fabricConstraintList{"iris": {"<=1.12.0"}},
+	}, 0)
+	sodium092Bytes := makeFabricJarBytes(t, fabricModJSON{
+		ID:      "sodium",
+		Version: "0.9.2+mc26.3",
+		Breaks:  map[string]fabricConstraintList{"iris": {"<=1.11.2"}},
+	}, 0)
+	iris1117Bytes := makeFabricJarBytes(t, fabricModJSON{
+		ID:      "iris",
+		Version: "1.11.7+mc26.3",
+		Depends: map[string]fabricConstraintList{"sodium": {"0.9.x"}},
+	}, 0)
+
+	_, hSodiumBeta := writeTestJar(t, modsDir, "sodium-fabric-0.9.4-beta.3+mc26.3.jar", sodiumBetaBytes)
+	_, hIris := writeTestJar(t, modsDir, "iris-fabric-1.11.7+mc26.3.jar", iris1117Bytes)
+
+	vSodiumBeta := modrinthVersion{
+		ID: "vSodBeta", ProjectID: "AANobbMI", Name: "Sodium 0.9.4-beta.3",
+		VersionNumber: "mc26.3-0.9.4-beta.3-fabric", VersionType: "beta",
+		DatePublished: now,
+		Files:         []modrinthFile{{URL: "https://example.test/s-beta.jar", Filename: "sodium-fabric-0.9.4-beta.3+mc26.3.jar", Primary: true}},
+	}
+	vSodium093 := modrinthVersion{
+		ID: "vSod093", ProjectID: "AANobbMI", Name: "Sodium 0.9.3",
+		VersionNumber: "mc26.3-0.9.3-fabric", VersionType: "release",
+		DatePublished: now.Add(-14 * 24 * time.Hour),
+		Files:         []modrinthFile{{URL: "https://example.test/s-093.jar", Filename: "sodium-fabric-0.9.3+mc26.3.jar", Primary: true}},
+	}
+	vSodium092 := modrinthVersion{
+		ID: "bAZQdGpg", ProjectID: "AANobbMI", Name: "Sodium 0.9.2",
+		VersionNumber: "mc26.3-0.9.2-fabric", VersionType: "release",
+		DatePublished: now.Add(-60 * 24 * time.Hour),
+		Files:         []modrinthFile{{URL: "https://example.test/s-092.jar", Filename: "sodium-fabric-0.9.2+mc26.3.jar", Primary: true}},
+	}
+	vIris1117 := modrinthVersion{
+		ID: "vIris1117", ProjectID: "YL57xq9U", Name: "Iris 1.11.7",
+		VersionNumber: "1.11.7+26.3-fabric", VersionType: "release",
+		DatePublished: now.Add(-50 * 24 * time.Hour),
+		Dependencies: []modrinthDependency{
+			{ProjectID: "AANobbMI", VersionID: "bAZQdGpg", DependencyType: "required"},
+		},
+		Files: []modrinthFile{{URL: "https://example.test/iris-1117.jar", Filename: "iris-fabric-1.11.7+mc26.3.jar", Primary: true}},
+	}
+
+	catalog := &fakeCatalog{
+		byHash: map[string]*modrinthVersion{
+			hSodiumBeta: &vSodiumBeta,
+			hIris:       &vIris1117,
+		},
+		files: map[string][]byte{
+			"https://example.test/s-beta.jar":    sodiumBetaBytes,
+			"https://example.test/s-093.jar":     sodium093Bytes,
+			"https://example.test/s-092.jar":     sodium092Bytes,
+			"https://example.test/iris-1117.jar": iris1117Bytes,
+		},
+		versions: map[string][]modrinthVersion{
+			"AANobbMI|26.3|fabric": {vSodiumBeta, vSodium093, vSodium092},
+			"YL57xq9U|26.3|fabric": {vIris1117},
+		},
+	}
+
+	sync := NewModSync(catalog)
+	cfg := AppConfig{
+		ModsDir:       modsDir,
+		BackupDir:     backupDir,
+		TargetVersion: "26.3",
+		Loader:        LoaderFabric,
+	}
+
+	resolved, err := sync.Resolve(cfg)
+	if err != nil {
+		t.Fatalf("Resolve failed: %v", err)
+	}
+	if len(resolved.Errors) != 0 {
+		t.Fatalf("unexpected resolve errors: %v", resolved.Errors)
+	}
+
+	byName := map[string]ModEntry{}
+	for _, m := range resolved.Mods {
+		byName[m.FileName] = m
+	}
+	sodEntry := byName["sodium-fabric-0.9.4-beta.3+mc26.3.jar"]
+	if sodEntry.Update == nil || !sodEntry.Update.IsUpdate || sodEntry.Update.VersionNumber != "mc26.3-0.9.2-fabric" {
+		t.Fatalf("expected Sodium adjusted to mc26.3-0.9.2-fabric for Iris compatibility, got %+v (err=%q)", sodEntry.Update, sodEntry.Error)
+	}
+	if sodEntry.Update.Reason != "Adjusted for mod compatibility" {
+		t.Errorf("expected compatibility adjustment reason, got %q", sodEntry.Update.Reason)
+	}
+
+	// Applying update replaces incompatible Sodium 0.9.4-beta.3 with 0.9.2 and preserves Iris 1.11.7.
+	updRes, err := sync.Update(cfg, nil)
+	if err != nil {
+		t.Fatalf("Update failed: %v", err)
+	}
+	if len(updRes.Errors) != 0 {
+		t.Fatalf("unexpected update errors: %v", updRes.Errors)
+	}
+	if _, err := os.Stat(filepath.Join(modsDir, "sodium-fabric-0.9.2+mc26.3.jar")); err != nil {
+		t.Errorf("expected compatible Sodium 0.9.2 downloaded: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(modsDir, "sodium-fabric-0.9.4-beta.3+mc26.3.jar")); !os.IsNotExist(err) {
+		t.Errorf("expected incompatible Sodium beta removed")
+	}
+	if _, err := os.Stat(filepath.Join(modsDir, "iris-fabric-1.11.7+mc26.3.jar")); err != nil {
+		t.Errorf("expected Iris preserved: %v", err)
+	}
+}
+
+func TestModSyncDetectsAndDownloadsMissingRequiredDependencies(t *testing.T) {
+	modsDir := t.TempDir()
+	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+
+	_, hMod := writeTestJar(t, modsDir, "iris-1.11.7.jar", []byte("iris-jar"))
+
+	vIris := modrinthVersion{
+		ID: "vIris", ProjectID: "YL57xq9U", Name: "Iris Shaders",
+		VersionNumber: "1.11.7+26.3", VersionType: "release",
+		DatePublished: now,
+		Dependencies: []modrinthDependency{
+			{ProjectID: "P7dR8mSH", DependencyType: "required"},
+		},
+		Files: []modrinthFile{{URL: "https://example.test/iris.jar", Filename: "iris-1.11.7.jar", Primary: true}},
+	}
+	vFabricAPI := modrinthVersion{
+		ID: "vFAPI", ProjectID: "P7dR8mSH", Name: "Fabric API 0.145.1",
+		VersionNumber: "0.145.1+26.3", VersionType: "release",
+		GameVersions:  []string{"26.3"},
+		Loaders:       []string{"fabric"},
+		DatePublished: now,
+		Files:         []modrinthFile{{URL: "https://example.test/fabric-api.jar", Filename: "fabric-api-0.145.1+26.3.jar", Primary: true}},
+	}
+
+	catalog := &fakeCatalog{
+		byHash: map[string]*modrinthVersion{
+			hMod: &vIris,
+		},
+		files: map[string][]byte{
+			"https://example.test/fabric-api.jar": []byte("fabric-api-bytes"),
+		},
+		versions: map[string][]modrinthVersion{
+			"YL57xq9U|26.3|fabric": {vIris},
+			"P7dR8mSH|26.3|fabric": {vFabricAPI},
+		},
+		projects: map[string]modrinthProject{
+			"P7dR8mSH": {ID: "P7dR8mSH", Slug: "fabric-api", Title: "Fabric API"},
+		},
+	}
+
+	sync := NewModSync(catalog)
+	cfg := AppConfig{
+		ModsDir:       modsDir,
+		BackupDir:     filepath.Join(t.TempDir(), "backup"),
+		TargetVersion: "26.3",
+		Loader:        LoaderFabric,
+	}
+
+	res, err := sync.Resolve(cfg)
+	if err != nil {
+		t.Fatalf("Resolve failed: %v", err)
+	}
+	if len(res.MissingDependencies) != 1 {
+		t.Fatalf("expected 1 missing dependency, got %+v", res.MissingDependencies)
+	}
+	dep := res.MissingDependencies[0]
+	if dep.ProjectName != "Fabric API" || dep.FileName != "fabric-api-0.145.1+26.3.jar" {
+		t.Errorf("unexpected missing dep details: %+v", dep)
+	}
+	if len(dep.RequiredBy) != 1 || dep.RequiredBy[0] != "Iris Shaders" {
+		t.Errorf("expected RequiredBy=[Iris Shaders], got %+v", dep.RequiredBy)
+	}
+
+	installRes, err := sync.InstallMissingDependencies(context.Background(), cfg, nil)
+	if err != nil {
+		t.Fatalf("InstallMissingDependencies failed: %v", err)
+	}
+	if len(installRes.Errors) != 0 || len(installRes.Actions) != 1 {
+		t.Fatalf("expected 1 installed_dep action, got actions=%+v errors=%v", installRes.Actions, installRes.Errors)
+	}
+	if installRes.Actions[0].Action != "installed_dep" {
+		t.Errorf("expected installed_dep action, got %+v", installRes.Actions[0])
+	}
+	if _, err := os.Stat(filepath.Join(modsDir, "fabric-api-0.145.1+26.3.jar")); err != nil {
+		t.Errorf("expected Fabric API downloaded into modsDir: %v", err)
 	}
 }

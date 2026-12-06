@@ -1,6 +1,8 @@
 package main
 
 import (
+	"archive/zip"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -8,14 +10,18 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 )
 
 const (
-	modrinthBaseURL = "https://api.modrinth.com/v2"
-	cacheTTL        = 10 * time.Minute
+	modrinthBaseURL  = "https://api.modrinth.com/v2"
+	cacheTTL         = 10 * time.Minute
+	rangeChunkBytes  = 64 * 1024
+	smallJarBytes    = 256 * 1024
+	maxFallbackBytes = 32 << 20
 )
 
 var ErrModrinthNotFound = errors.New("modrinth: version not found")
@@ -27,6 +33,20 @@ type ModrinthClient struct {
 	cacheMu      sync.Mutex
 	hashCache    map[string]cachedVersion
 	projectCache map[string]cachedVersions
+	fabricCache  map[string]cachedFabricMeta
+	versionCache map[string]cachedVersion
+	metaCache    map[string]cachedProjectMeta
+}
+
+type cachedProjectMeta struct {
+	project   modrinthProject
+	expiresAt time.Time
+}
+
+type modrinthProject struct {
+	ID    string `json:"id"`
+	Slug  string `json:"slug"`
+	Title string `json:"title"`
 }
 
 type cachedVersion struct {
@@ -40,15 +60,29 @@ type cachedVersions struct {
 	expiresAt time.Time
 }
 
+type cachedFabricMeta struct {
+	meta      *fabricModMeta
+	expiresAt time.Time
+}
+
+type modrinthDependency struct {
+	VersionID      string `json:"version_id"`
+	ProjectID      string `json:"project_id"`
+	FileName       string `json:"file_name"`
+	DependencyType string `json:"dependency_type"`
+}
+
 type modrinthVersion struct {
-	ID            string         `json:"id"`
-	ProjectID     string         `json:"project_id"`
-	Name          string         `json:"name"`
-	VersionNumber string         `json:"version_number"`
-	GameVersions  []string       `json:"game_versions"`
-	Loaders       []string       `json:"loaders"`
-	DatePublished time.Time      `json:"date_published"`
-	Files         []modrinthFile `json:"files"`
+	ID            string               `json:"id"`
+	ProjectID     string               `json:"project_id"`
+	Name          string               `json:"name"`
+	VersionNumber string               `json:"version_number"`
+	VersionType   string               `json:"version_type"`
+	GameVersions  []string             `json:"game_versions"`
+	Loaders       []string             `json:"loaders"`
+	DatePublished time.Time            `json:"date_published"`
+	Dependencies  []modrinthDependency `json:"dependencies"`
+	Files         []modrinthFile       `json:"files"`
 }
 
 type modrinthFile struct {
@@ -66,6 +100,9 @@ func NewModrinthClient() *ModrinthClient {
 		limiter:      time.NewTicker(300 * time.Millisecond).C,
 		hashCache:    make(map[string]cachedVersion),
 		projectCache: make(map[string]cachedVersions),
+		fabricCache:  make(map[string]cachedFabricMeta),
+		versionCache: make(map[string]cachedVersion),
+		metaCache:    make(map[string]cachedProjectMeta),
 	}
 }
 
@@ -150,25 +187,6 @@ func (c *ModrinthClient) ProjectVersions(projectID, gameVersion string, loader L
 	return payload, nil
 }
 
-func (c *ModrinthClient) LatestCompatibleVersion(projectID, gameVersion string, loader Loader) (*modrinthVersion, error) {
-	versions, err := c.ProjectVersions(projectID, gameVersion, loader)
-	if err != nil {
-		return nil, err
-	}
-	if len(versions) == 0 {
-		return nil, nil
-	}
-
-	latest := versions[0]
-	for _, candidate := range versions[1:] {
-		if candidate.DatePublished.After(latest.DatePublished) {
-			latest = candidate
-		}
-	}
-
-	return &latest, nil
-}
-
 func (c *ModrinthClient) doJSON(request *http.Request, out any) (int, error) {
 	request.Header.Set("User-Agent", "mod-updater")
 	request.Header.Set("Accept", "application/json")
@@ -218,8 +236,226 @@ func (c *ModrinthClient) downloadFile(url string, destPath string) error {
 	}
 	defer file.Close()
 
-	_, err = io.Copy(file, resp.Body)
-	return err
+	if _, err := io.Copy(file, resp.Body); err != nil {
+		return err
+	}
+	return nil
+}
+
+// VersionFabricMeta reads fabric.mod.json from a local jar path when matching current,
+// or streams only the needed zip directory/metadata ranges from Modrinth CDN.
+func (c *ModrinthClient) VersionFabricMeta(version modrinthVersion, localPath string) (*fabricModMeta, error) {
+	if version.ID != "" {
+		if meta, ok := c.getFabricCache(version.ID); ok {
+			return meta, nil
+		}
+	}
+
+	if strings.TrimSpace(localPath) != "" {
+		if meta, err := readFabricModMetaFile(localPath); err == nil {
+			if version.ID != "" {
+				c.setFabricCache(version.ID, meta)
+			}
+			return meta, nil
+		}
+	}
+
+	file, err := selectDownloadFile(version)
+	if err != nil || strings.TrimSpace(file.URL) == "" {
+		return nil, err
+	}
+
+	meta, err := c.fetchFabricMetaFromURL(file.URL, file.Size)
+	if err == nil && version.ID != "" {
+		c.setFabricCache(version.ID, meta)
+	}
+	return meta, err
+}
+
+func (c *ModrinthClient) fetchFabricMetaFromURL(jarURL string, knownSize int64) (*fabricModMeta, error) {
+	size := knownSize
+	if size <= 0 {
+		headReq, err := http.NewRequest(http.MethodHead, jarURL, nil)
+		if err == nil {
+			headReq.Header.Set("User-Agent", "mod-updater")
+			if resp, headErr := c.httpClient.Do(headReq); headErr == nil {
+				_ = resp.Body.Close()
+				if cl, parseErr := strconv.ParseInt(resp.Header.Get("Content-Length"), 10, 64); parseErr == nil && cl > 0 {
+					size = cl
+				}
+			}
+		}
+	}
+
+	if size > smallJarBytes {
+		rr := &httpRangeReaderAt{
+			client: c.httpClient,
+			url:    jarURL,
+			size:   size,
+			chunks: make(map[int64][]byte),
+		}
+		zr, err := zip.NewReader(rr, size)
+		if err == nil {
+			return readFabricModMetaFromZip(zr)
+		}
+		if rr.fullBuf != nil {
+			zr2, zerr := zip.NewReader(bytes.NewReader(rr.fullBuf), int64(len(rr.fullBuf)))
+			if zerr == nil {
+				return readFabricModMetaFromZip(zr2)
+			}
+		}
+	}
+
+	req, err := http.NewRequest(http.MethodGet, jarURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", "mod-updater")
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("modrinth metadata download: status %d", resp.StatusCode)
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxFallbackBytes))
+	if err != nil {
+		return nil, err
+	}
+	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		return nil, err
+	}
+	return readFabricModMetaFromZip(zr)
+}
+
+type httpRangeReaderAt struct {
+	client  *http.Client
+	url     string
+	size    int64
+	mu      sync.Mutex
+	chunks  map[int64][]byte
+	fullBuf []byte
+}
+
+func (r *httpRangeReaderAt) ReadAt(p []byte, off int64) (int, error) {
+	if off < 0 {
+		return 0, errors.New("negative offset")
+	}
+	if off >= r.size {
+		return 0, io.EOF
+	}
+	targetLen := len(p)
+	if off+int64(targetLen) > r.size {
+		targetLen = int(r.size - off)
+	}
+
+	written := 0
+	for written < targetLen {
+		curOff := off + int64(written)
+		chunkStart := (curOff / rangeChunkBytes) * rangeChunkBytes
+		chunk, err := r.getChunk(chunkStart)
+		if err != nil {
+			return written, err
+		}
+		inChunk := int(curOff - chunkStart)
+		if inChunk >= len(chunk) {
+			return written, io.EOF
+		}
+		n := copy(p[written:targetLen], chunk[inChunk:])
+		written += n
+	}
+
+	if written < len(p) {
+		return written, io.EOF
+	}
+	return written, nil
+}
+
+func (r *httpRangeReaderAt) getChunk(chunkStart int64) ([]byte, error) {
+	r.mu.Lock()
+	if r.fullBuf != nil {
+		end := chunkStart + rangeChunkBytes
+		if end > int64(len(r.fullBuf)) {
+			end = int64(len(r.fullBuf))
+		}
+		slice := r.fullBuf[chunkStart:end]
+		r.mu.Unlock()
+		return slice, nil
+	}
+	if chunk, ok := r.chunks[chunkStart]; ok {
+		r.mu.Unlock()
+		return chunk, nil
+	}
+	r.mu.Unlock()
+
+	chunkEnd := chunkStart + rangeChunkBytes - 1
+	if chunkEnd >= r.size {
+		chunkEnd = r.size - 1
+	}
+
+	req, err := http.NewRequest(http.MethodGet, r.url, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", "mod-updater")
+	req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", chunkStart, chunkEnd))
+
+	resp, err := r.client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode == http.StatusOK {
+		data, err := io.ReadAll(io.LimitReader(resp.Body, maxFallbackBytes))
+		if err != nil {
+			return nil, err
+		}
+		r.mu.Lock()
+		r.fullBuf = data
+		r.mu.Unlock()
+		return r.getChunk(chunkStart)
+	}
+	if resp.StatusCode != http.StatusPartialContent {
+		return nil, fmt.Errorf("range request failed: status %d", resp.StatusCode)
+	}
+
+	data, err := io.ReadAll(io.LimitReader(resp.Body, rangeChunkBytes+1024))
+	if err != nil {
+		return nil, err
+	}
+
+	r.mu.Lock()
+	r.chunks[chunkStart] = data
+	r.mu.Unlock()
+	return data, nil
+}
+
+func (c *ModrinthClient) getFabricCache(versionID string) (*fabricModMeta, bool) {
+	c.cacheMu.Lock()
+	defer c.cacheMu.Unlock()
+
+	cached, ok := c.fabricCache[versionID]
+	if !ok {
+		return nil, false
+	}
+	if time.Now().After(cached.expiresAt) {
+		delete(c.fabricCache, versionID)
+		return nil, false
+	}
+	return cached.meta, true
+}
+
+func (c *ModrinthClient) setFabricCache(versionID string, meta *fabricModMeta) {
+	c.cacheMu.Lock()
+	defer c.cacheMu.Unlock()
+
+	c.fabricCache[versionID] = cachedFabricMeta{
+		meta:      meta,
+		expiresAt: time.Now().Add(cacheTTL),
+	}
 }
 
 func (c *ModrinthClient) getHashCache(hash string) (*modrinthVersion, bool, bool) {
@@ -273,6 +509,102 @@ func (c *ModrinthClient) setProjectCache(key string, versions []modrinthVersion)
 		versions:  versions,
 		expiresAt: time.Now().Add(cacheTTL),
 	}
+}
+
+// VersionByID fetches a specific Modrinth version by ID with in-memory TTL caching.
+func (c *ModrinthClient) VersionByID(versionID string) (*modrinthVersion, error) {
+	versionID = strings.TrimSpace(versionID)
+	if versionID == "" {
+		return nil, errors.New("version ID is empty")
+	}
+
+	c.cacheMu.Lock()
+	if cached, ok := c.versionCache[versionID]; ok && !time.Now().After(cached.expiresAt) {
+		c.cacheMu.Unlock()
+		if cached.notFound {
+			return nil, ErrModrinthNotFound
+		}
+		return cached.version, nil
+	}
+	c.cacheMu.Unlock()
+
+	endpoint, err := url.Parse(c.baseURL + "/version/" + url.PathEscape(versionID))
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequest(http.MethodGet, endpoint.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	var payload modrinthVersion
+	status, err := c.doJSON(req, &payload)
+	if err != nil {
+		if status == http.StatusNotFound {
+			c.cacheMu.Lock()
+			c.versionCache[versionID] = cachedVersion{notFound: true, expiresAt: time.Now().Add(cacheTTL)}
+			c.cacheMu.Unlock()
+			return nil, ErrModrinthNotFound
+		}
+		return nil, err
+	}
+
+	c.cacheMu.Lock()
+	c.versionCache[versionID] = cachedVersion{version: &payload, expiresAt: time.Now().Add(cacheTTL)}
+	c.cacheMu.Unlock()
+	return &payload, nil
+}
+
+// ProjectsByIDs fetches project titles for a batch of Modrinth project IDs.
+func (c *ModrinthClient) ProjectsByIDs(ids []string) (map[string]modrinthProject, error) {
+	result := make(map[string]modrinthProject, len(ids))
+	missing := make([]string, 0, len(ids))
+
+	c.cacheMu.Lock()
+	now := time.Now()
+	for _, raw := range ids {
+		id := strings.TrimSpace(raw)
+		if id == "" {
+			continue
+		}
+		if cached, ok := c.metaCache[id]; ok && !now.After(cached.expiresAt) {
+			result[id] = cached.project
+			continue
+		}
+		missing = append(missing, id)
+	}
+	c.cacheMu.Unlock()
+
+	if len(missing) == 0 {
+		return result, nil
+	}
+
+	endpoint, err := url.Parse(c.baseURL + "/projects")
+	if err != nil {
+		return result, err
+	}
+	q := endpoint.Query()
+	q.Set("ids", encodeQueryList(missing))
+	endpoint.RawQuery = q.Encode()
+
+	req, err := http.NewRequest(http.MethodGet, endpoint.String(), nil)
+	if err != nil {
+		return result, err
+	}
+
+	var projects []modrinthProject
+	if _, err := c.doJSON(req, &projects); err != nil {
+		return result, err
+	}
+
+	c.cacheMu.Lock()
+	exp := time.Now().Add(cacheTTL)
+	for _, p := range projects {
+		result[p.ID] = p
+		c.metaCache[p.ID] = cachedProjectMeta{project: p, expiresAt: exp}
+	}
+	c.cacheMu.Unlock()
+	return result, nil
 }
 
 func encodeQueryList(values []string) string {

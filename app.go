@@ -132,6 +132,22 @@ func (a *App) UpdateMods() (UpdateResult, error) {
 	return a.sync.UpdateContext(opCtx, cfg, a.emitUpdateProgress)
 }
 
+// InstallDependencies downloads any missing required dependencies for the current mods.
+func (a *App) InstallDependencies() (UpdateResult, error) {
+	cfg, err := LoadConfig()
+	if err != nil {
+		return UpdateResult{}, err
+	}
+
+	opCtx, finish, err := a.beginOperation()
+	if err != nil {
+		return UpdateResult{}, err
+	}
+	defer finish()
+
+	return a.sync.InstallMissingDependencies(opCtx, cfg, a.emitUpdateProgress)
+}
+
 func (a *App) emitUpdateProgress(current int, total int, message string) {
 	if a == nil || a.ctx == nil {
 		return

@@ -44,6 +44,7 @@ type ModrinthUpdate struct {
 	Name          string `json:"name"`
 	VersionNumber string `json:"versionNumber"`
 	IsUpdate      bool   `json:"isUpdate"`
+	Reason        string `json:"reason,omitempty"`
 }
 
 // UpdateAction describes a single update/backup/restore outcome.
@@ -98,10 +99,22 @@ type Diagnostics struct {
 	BackupMods    []ModEntry `json:"backupMods"`
 }
 
+// MissingDependency describes a required Modrinth dependency missing from the mods folder.
+type MissingDependency struct {
+	ProjectID     string   `json:"projectId"`
+	ProjectName   string   `json:"projectName"`
+	VersionID     string   `json:"versionId"`
+	VersionNumber string   `json:"versionNumber"`
+	FileName      string   `json:"fileName"`
+	RequiredBy    []string `json:"requiredBy"`
+	Error         string   `json:"error,omitempty"`
+}
+
 // ScanResult contains the list of scanned mods and non-fatal errors.
 type ScanResult struct {
-	Mods        []ModEntry `json:"mods"`
-	Errors      []string   `json:"errors"`
-	BackupCount int        `json:"backupCount"`
-	BackupMods  []ModEntry `json:"backupMods"`
+	Mods                []ModEntry          `json:"mods"`
+	Errors              []string            `json:"errors"`
+	BackupCount         int                 `json:"backupCount"`
+	BackupMods          []ModEntry          `json:"backupMods"`
+	MissingDependencies []MissingDependency `json:"missingDependencies"`
 }

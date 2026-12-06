@@ -12,11 +12,30 @@ import (
 	"strings"
 )
 
-// ModCatalog abstracts remote version lookups and file downloads for ModSync.
+// ModCatalog abstracts remote version lookups, metadata queries, and file downloads for ModSync.
 type ModCatalog interface {
 	VersionByHash(hash string) (*modrinthVersion, error)
-	LatestCompatibleVersion(projectID, gameVersion string, loader Loader) (*modrinthVersion, error)
+	VersionByID(versionID string) (*modrinthVersion, error)
+	ProjectVersions(projectID, gameVersion string, loader Loader) ([]modrinthVersion, error)
+	ProjectsByIDs(ids []string) (map[string]modrinthProject, error)
+	VersionFabricMeta(version modrinthVersion, localPath string) (*fabricModMeta, error)
 	downloadFile(url string, destPath string) error
+}
+
+type resolvedModPlan struct {
+	mod        ModEntry
+	current    *modrinthVersion
+	latest     *modrinthVersion
+	candidates []modrinthVersion
+	notFound   bool
+	err        error
+	conflict   string
+	reason     string
+}
+
+type resolvedMissingDep struct {
+	info    MissingDependency
+	version *modrinthVersion
 }
 
 // ProgressFunc receives incremental progress updates during a sync run.
@@ -69,39 +88,57 @@ func (s *ModSync) ResolveProgress(ctx context.Context, cfg AppConfig, onProgress
 			emitProgress(onProgress, i, total, "Compatibility check canceled")
 			return result, err
 		}
-		mod := &result.Mods[i]
-		emitProgress(onProgress, i+1, total, "Checking "+mod.FileName)
+		emitProgress(onProgress, i+1, total, "Checking "+result.Mods[i].FileName)
+	}
 
-		current, latest, notFound, err := s.resolveModVersion(*mod, cfg)
-		if notFound {
+	plans, canceled, err := s.resolveModPlans(ctx, result.Mods, cfg, total, onProgress)
+	if canceled != nil {
+		return result, canceled
+	}
+	if err != nil {
+		return ScanResult{}, err
+	}
+
+	for i := range plans {
+		mod := &result.Mods[i]
+		plan := plans[i]
+		if plan.notFound {
 			mod.Error = "Not found on Modrinth"
 			continue
 		}
-		if current != nil {
+		if plan.current != nil {
 			mod.Match = &ModrinthMatch{
-				ProjectID:     current.ProjectID,
-				VersionID:     current.ID,
-				Name:          current.Name,
-				VersionNumber: current.VersionNumber,
-				GameVersions:  current.GameVersions,
-				Loaders:       current.Loaders,
+				ProjectID:     plan.current.ProjectID,
+				VersionID:     plan.current.ID,
+				Name:          plan.current.Name,
+				VersionNumber: plan.current.VersionNumber,
+				GameVersions:  plan.current.GameVersions,
+				Loaders:       plan.current.Loaders,
 			}
 		}
-		if err != nil {
-			result.Errors = append(result.Errors, mod.FileName+": "+err.Error())
+		if plan.err != nil {
+			result.Errors = append(result.Errors, mod.FileName+": "+plan.err.Error())
 			continue
 		}
-		if latest == nil {
+		if plan.conflict != "" {
+			mod.Error = "Incompatible with installed mod: " + plan.conflict
+			continue
+		}
+		if plan.latest == nil {
 			continue
 		}
 
 		mod.Update = &ModrinthUpdate{
-			VersionID:     latest.ID,
-			Name:          latest.Name,
-			VersionNumber: latest.VersionNumber,
-			IsUpdate:      latest.ID != current.ID,
+			VersionID:     plan.latest.ID,
+			Name:          plan.latest.Name,
+			VersionNumber: plan.latest.VersionNumber,
+			IsUpdate:      plan.latest.ID != plan.current.ID,
+			Reason:        plan.reason,
 		}
 	}
+
+	missingDeps, _ := s.resolveMissingDependencies(ctx, plans, nil, cfg)
+	result.MissingDependencies = missingDeps
 
 	emitProgress(onProgress, total, total, "Compatibility check complete")
 	return result, nil
@@ -158,15 +195,24 @@ func (s *ModSync) UpdateContext(ctx context.Context, cfg AppConfig, onProgress P
 		return result, nil
 	}
 
+	activePlans, canceled, planErr := s.resolveModPlans(ctx, modsResult.Mods, cfg, total, nil)
+	if canceled != nil {
+		emitProgress(onProgress, 0, total, "Update canceled")
+		return result, canceled
+	}
+	if planErr != nil {
+		return UpdateResult{}, planErr
+	}
+
 	step := 0
-	for _, mod := range modsResult.Mods {
+	for _, plan := range activePlans {
 		if err := ctx.Err(); err != nil {
 			emitProgress(onProgress, step, total, "Update canceled")
 			return result, err
 		}
 		step++
-		emitProgress(onProgress, step, total, "Processing "+mod.FileName)
-		action, errMsg := s.applyModUpdate(mod, cfg)
+		emitProgress(onProgress, step, total, "Processing "+plan.mod.FileName)
+		action, errMsg := s.applyResolvedModUpdate(plan, cfg)
 		if action != nil {
 			result.Actions = append(result.Actions, *action)
 		}
@@ -175,6 +221,7 @@ func (s *ModSync) UpdateContext(ctx context.Context, cfg AppConfig, onProgress P
 		}
 	}
 
+	restoredProjects := make([]resolvedModPlan, 0)
 	for _, mod := range backupResult.Mods {
 		if err := ctx.Err(); err != nil {
 			emitProgress(onProgress, step, total, "Update canceled")
@@ -182,7 +229,33 @@ func (s *ModSync) UpdateContext(ctx context.Context, cfg AppConfig, onProgress P
 		}
 		step++
 		emitProgress(onProgress, step, total, "Restoring "+mod.FileName)
-		action, errMsg := s.applyBackupRestore(mod, cfg)
+		action, restoredPlan, errMsg := s.applyBackupRestoreWithActive(mod, cfg, activePlans)
+		if action != nil {
+			result.Actions = append(result.Actions, *action)
+		}
+		if restoredPlan != nil {
+			restoredProjects = append(restoredProjects, *restoredPlan)
+		}
+		if errMsg != "" {
+			result.Errors = append(result.Errors, errMsg)
+		}
+	}
+
+	combinedActive := append(append([]resolvedModPlan(nil), activePlans...), restoredProjects...)
+	_, resolvedDeps := s.resolveMissingDependencies(ctx, combinedActive, nil, cfg)
+	depTotal := total + len(resolvedDeps)
+	for _, dep := range resolvedDeps {
+		if err := ctx.Err(); err != nil {
+			emitProgress(onProgress, step, depTotal, "Update canceled")
+			return result, err
+		}
+		step++
+		label := dep.info.ProjectName
+		if label == "" {
+			label = dep.info.FileName
+		}
+		emitProgress(onProgress, step, depTotal, "Installing "+label)
+		action, errMsg := s.installResolvedDependency(dep, cfg)
 		if action != nil {
 			result.Actions = append(result.Actions, *action)
 		}
@@ -191,11 +264,162 @@ func (s *ModSync) UpdateContext(ctx context.Context, cfg AppConfig, onProgress P
 		}
 	}
 
-	emitProgress(onProgress, total, total, "Update complete")
+	emitProgress(onProgress, depTotal, depTotal, "Update complete")
 	return result, nil
 }
 
-func (s *ModSync) resolveModVersion(mod ModEntry, cfg AppConfig) (current *modrinthVersion, latest *modrinthVersion, notFound bool, err error) {
+// InstallMissingDependencies downloads only required dependencies that are missing from ModsDir.
+func (s *ModSync) InstallMissingDependencies(ctx context.Context, cfg AppConfig, onProgress ProgressFunc) (UpdateResult, error) {
+	if s.catalog == nil {
+		return UpdateResult{}, errors.New("mod catalog is not configured")
+	}
+	if strings.TrimSpace(cfg.TargetVersion) == "" {
+		return UpdateResult{}, errors.New("target Minecraft version is required")
+	}
+	if strings.TrimSpace(cfg.ModsDir) == "" {
+		return UpdateResult{}, errors.New("mods directory is not set")
+	}
+
+	modsResult, err := scanModsDir(cfg.ModsDir, false)
+	if err != nil {
+		return UpdateResult{}, err
+	}
+
+	result := UpdateResult{
+		Actions: make([]UpdateAction, 0),
+		Errors:  append(make([]string, 0, len(modsResult.Errors)), modsResult.Errors...),
+	}
+	if len(modsResult.Mods) == 0 {
+		emitProgress(onProgress, 0, 0, "No mods found")
+		return result, nil
+	}
+
+	plans, canceled, planErr := s.resolveModPlans(ctx, modsResult.Mods, cfg, len(modsResult.Mods), nil)
+	if canceled != nil {
+		emitProgress(onProgress, 0, len(modsResult.Mods), "Dependency check canceled")
+		return result, canceled
+	}
+	if planErr != nil {
+		return UpdateResult{}, planErr
+	}
+
+	missing, resolvedDeps := s.resolveMissingDependencies(ctx, plans, nil, cfg)
+	for _, m := range missing {
+		if m.Error != "" {
+			result.Errors = append(result.Errors, m.ProjectName+": "+m.Error)
+		}
+	}
+
+	total := len(resolvedDeps)
+	if total == 0 {
+		emitProgress(onProgress, 0, 0, "No downloadable missing dependencies")
+		return result, nil
+	}
+
+	for i, dep := range resolvedDeps {
+		if err := ctx.Err(); err != nil {
+			emitProgress(onProgress, i, total, "Dependency install canceled")
+			return result, err
+		}
+		label := dep.info.ProjectName
+		if label == "" {
+			label = dep.info.FileName
+		}
+		emitProgress(onProgress, i+1, total, "Installing "+label)
+		action, errMsg := s.installResolvedDependency(dep, cfg)
+		if action != nil {
+			result.Actions = append(result.Actions, *action)
+		}
+		if errMsg != "" {
+			result.Errors = append(result.Errors, errMsg)
+		}
+	}
+
+	emitProgress(onProgress, total, total, "Dependencies installed")
+	return result, nil
+}
+
+func (s *ModSync) resolveModPlans(
+	ctx context.Context,
+	mods []ModEntry,
+	cfg AppConfig,
+	progressTotal int,
+	onProgress ProgressFunc,
+) ([]resolvedModPlan, error, error) {
+	plans := make([]resolvedModPlan, len(mods))
+	for i, mod := range mods {
+		if err := ctx.Err(); err != nil {
+			emitProgress(onProgress, i, progressTotal, "Compatibility check canceled")
+			return plans, err, nil
+		}
+		if onProgress != nil {
+			emitProgress(onProgress, i+1, progressTotal, "Checking "+mod.FileName)
+		}
+
+		current, candidates, notFound, err := s.lookupModCandidates(mod, cfg)
+		plans[i] = resolvedModPlan{
+			mod:        mod,
+			current:    current,
+			candidates: candidates,
+			notFound:   notFound,
+			err:        err,
+		}
+	}
+
+	if strings.TrimSpace(cfg.TargetVersion) == "" || len(plans) == 0 {
+		return plans, nil, nil
+	}
+
+	var packs []packCandidateSet
+	planToPack := make(map[int]int)
+	for i, plan := range plans {
+		if plan.notFound || plan.err != nil || plan.current == nil || len(plan.candidates) == 0 {
+			continue
+		}
+		planToPack[i] = len(packs)
+		packs = append(packs, packCandidateSet{
+			fileName:   plan.mod.FileName,
+			filePath:   plan.mod.Path,
+			current:    plan.current,
+			candidates: plan.candidates,
+		})
+	}
+
+	if len(packs) == 0 {
+		return plans, nil, nil
+	}
+
+	chosen, conflicts := solveCompatibleModVersions(packs, cfg.Loader, s.fetchFabricMeta)
+	for i := range plans {
+		packIdx, ok := planToPack[i]
+		if !ok {
+			continue
+		}
+		candIdx := chosen[packIdx]
+		if candIdx >= 0 && candIdx < len(plans[i].candidates) {
+			selected := plans[i].candidates[candIdx]
+			plans[i].latest = &selected
+			if candIdx > 0 && selected.ID != plans[i].current.ID {
+				plans[i].reason = "Adjusted for mod compatibility"
+			}
+		}
+		if reason, hasConflict := conflicts[packIdx]; hasConflict {
+			plans[i].conflict = reason
+		}
+	}
+
+	return plans, nil, nil
+}
+
+func (s *ModSync) fetchFabricMeta(version modrinthVersion, localPath string) *fabricModMeta {
+	meta, err := s.catalog.VersionFabricMeta(version, localPath)
+	if err != nil {
+		return nil
+	}
+	return meta
+}
+
+func (s *ModSync) lookupModCandidates(mod ModEntry, cfg AppConfig) (current *modrinthVersion, candidates []modrinthVersion, notFound bool, err error) {
 	current, err = s.catalog.VersionByHash(mod.Sha1)
 	if err != nil {
 		if errors.Is(err, ErrModrinthNotFound) {
@@ -208,27 +432,31 @@ func (s *ModSync) resolveModVersion(mod ModEntry, cfg AppConfig) (current *modri
 		return current, nil, false, nil
 	}
 
-	latest, err = s.catalog.LatestCompatibleVersion(current.ProjectID, cfg.TargetVersion, cfg.Loader)
-	if err != nil {
-		return current, nil, false, err
+	versions, vErr := s.catalog.ProjectVersions(current.ProjectID, cfg.TargetVersion, cfg.Loader)
+	if vErr != nil {
+		return current, nil, false, vErr
 	}
-
-	return current, latest, false, nil
+	return current, sortPackCandidates(versions, current), false, nil
 }
 
-func (s *ModSync) applyModUpdate(mod ModEntry, cfg AppConfig) (*UpdateAction, string) {
-	current, latest, notFound, err := s.resolveModVersion(mod, cfg)
-	if notFound {
+func (s *ModSync) applyResolvedModUpdate(plan resolvedModPlan, cfg AppConfig) (*UpdateAction, string) {
+	mod := plan.mod
+	if plan.notFound {
 		return &UpdateAction{
 			FileName: mod.FileName,
 			Action:   "skipped",
 			Message:  "Not found on Modrinth",
 		}, ""
 	}
-	if err != nil {
-		return nil, mod.FileName + ": " + err.Error()
+	if plan.err != nil {
+		return nil, mod.FileName + ": " + plan.err.Error()
+	}
+	if plan.conflict != "" {
+		return nil, mod.FileName + ": Incompatible with installed mod: " + plan.conflict
 	}
 
+	current := plan.current
+	latest := plan.latest
 	if latest == nil {
 		if err := moveToBackup(mod, cfg.BackupDir); err != nil {
 			return nil, mod.FileName + ": " + err.Error()
@@ -268,7 +496,11 @@ func (s *ModSync) applyModUpdate(mod ModEntry, cfg AppConfig) (*UpdateAction, st
 	}
 	if latest.DatePublished.Before(current.DatePublished) {
 		action.Action = "downgraded"
-		action.Message = "Downgraded to target version"
+		if plan.reason != "" {
+			action.Message = plan.reason
+		} else {
+			action.Message = "Downgraded to target version"
+		}
 	} else {
 		action.Action = "updated"
 		action.Message = "Updated to latest compatible"
@@ -276,34 +508,74 @@ func (s *ModSync) applyModUpdate(mod ModEntry, cfg AppConfig) (*UpdateAction, st
 	return &action, ""
 }
 
-func (s *ModSync) applyBackupRestore(mod ModEntry, cfg AppConfig) (*UpdateAction, string) {
-	current, latest, notFound, err := s.resolveModVersion(mod, cfg)
+func (s *ModSync) applyBackupRestoreWithActive(mod ModEntry, cfg AppConfig, activePlans []resolvedModPlan) (*UpdateAction, *resolvedModPlan, string) {
+	current, candidates, notFound, err := s.lookupModCandidates(mod, cfg)
 	if notFound {
 		return &UpdateAction{
 			FileName: mod.FileName,
 			Action:   "skipped",
 			Message:  "Backup not on Modrinth",
-		}, ""
+		}, nil, ""
 	}
 	if err != nil {
-		return nil, mod.FileName + ": " + err.Error()
+		return nil, nil, mod.FileName + ": " + err.Error()
 	}
-	if latest == nil {
-		return nil, ""
+	if len(candidates) == 0 {
+		return nil, nil, ""
 	}
 
-	file, err := selectDownloadFile(*latest)
+	// Pick the newest backup candidate that does not conflict with already-selected active mods.
+	var packs []packCandidateSet
+	for _, ap := range activePlans {
+		if ap.latest == nil || ap.current == nil {
+			continue
+		}
+		packs = append(packs, packCandidateSet{
+			fileName:   ap.mod.FileName,
+			filePath:   ap.mod.Path,
+			current:    ap.current,
+			candidates: []modrinthVersion{*ap.latest},
+		})
+	}
+	backupPackIdx := len(packs)
+	packs = append(packs, packCandidateSet{
+		fileName:   mod.FileName,
+		filePath:   mod.Path,
+		current:    current,
+		candidates: candidates,
+	})
+
+	chosen, conflicts := solveCompatibleModVersions(packs, cfg.Loader, s.fetchFabricMeta)
+	if _, hasConflict := conflicts[backupPackIdx]; hasConflict {
+		return &UpdateAction{
+			FileName: mod.FileName,
+			Action:   "skipped",
+			Message:  "Kept in backup: conflicts with active mods",
+		}, nil, ""
+	}
+
+	latest := candidates[chosen[backupPackIdx]]
+	file, err := selectDownloadFile(latest)
 	if err != nil {
-		return nil, mod.FileName + ": " + err.Error()
+		return nil, nil, mod.FileName + ": " + err.Error()
 	}
 
 	targetPath := filepath.Join(cfg.ModsDir, file.Filename)
 	if err := downloadAndReplace(s.catalog, file.URL, targetPath, ""); err != nil {
-		return nil, mod.FileName + ": " + err.Error()
+		return nil, nil, mod.FileName + ": " + err.Error()
 	}
 
 	if err := os.Remove(mod.Path); err != nil {
-		return nil, mod.FileName + ": " + err.Error()
+		return nil, nil, mod.FileName + ": " + err.Error()
+	}
+
+	restoredPlan := &resolvedModPlan{
+		mod: ModEntry{
+			FileName: file.Filename,
+			Path:     targetPath,
+		},
+		current: current,
+		latest:  &latest,
 	}
 
 	return &UpdateAction{
@@ -312,6 +584,317 @@ func (s *ModSync) applyBackupRestore(mod ModEntry, cfg AppConfig) (*UpdateAction
 		FromVersion: current.VersionNumber,
 		ToVersion:   latest.VersionNumber,
 		Message:     "Restored to mods folder",
+	}, restoredPlan, ""
+}
+
+const maxAutoDependencies = 16
+
+func (s *ModSync) resolveMissingDependencies(
+	ctx context.Context,
+	plans []resolvedModPlan,
+	extraPresent []string,
+	cfg AppConfig,
+) ([]MissingDependency, []resolvedMissingDep) {
+	if strings.TrimSpace(cfg.TargetVersion) == "" {
+		return []MissingDependency{}, nil
+	}
+
+	present := make(map[string]bool)
+	activePacks := make([]packCandidateSet, 0, len(plans))
+	for _, id := range extraPresent {
+		if strings.TrimSpace(id) != "" {
+			present[id] = true
+		}
+	}
+	for _, p := range plans {
+		if p.current != nil && p.current.ProjectID != "" && p.conflict == "" && p.latest != nil {
+			present[p.current.ProjectID] = true
+			activePacks = append(activePacks, packCandidateSet{
+				fileName:   p.mod.FileName,
+				filePath:   p.mod.Path,
+				current:    p.current,
+				candidates: []modrinthVersion{*p.latest},
+			})
+		}
+	}
+
+	type depRequest struct {
+		projectID  string
+		versionID  string
+		requiredBy string
+		depth      int
+	}
+
+	requiredByMap := make(map[string][]string)
+	addRequiredBy := func(projectID, owner string) {
+		if owner == "" {
+			return
+		}
+		for _, existing := range requiredByMap[projectID] {
+			if existing == owner {
+				return
+			}
+		}
+		requiredByMap[projectID] = append(requiredByMap[projectID], owner)
+	}
+
+	var queue []depRequest
+	queued := make(map[string]bool)
+
+	for _, p := range plans {
+		if p.latest == nil || p.conflict != "" {
+			continue
+		}
+		ownerName := p.mod.FileName
+		if p.current != nil && strings.TrimSpace(p.current.Name) != "" {
+			ownerName = p.current.Name
+		}
+		for _, dep := range p.latest.Dependencies {
+			if dep.DependencyType != "required" || strings.TrimSpace(dep.ProjectID) == "" {
+				continue
+			}
+			if present[dep.ProjectID] {
+				continue
+			}
+			addRequiredBy(dep.ProjectID, ownerName)
+			if !queued[dep.ProjectID] {
+				queued[dep.ProjectID] = true
+				queue = append(queue, depRequest{
+					projectID:  dep.ProjectID,
+					versionID:  dep.VersionID,
+					requiredBy: ownerName,
+					depth:      1,
+				})
+			}
+		}
+	}
+
+	if len(queue) == 0 {
+		return []MissingDependency{}, nil
+	}
+
+	missingList := make([]MissingDependency, 0)
+	downloadList := make([]resolvedMissingDep, 0)
+
+	for len(queue) > 0 && len(missingList) < maxAutoDependencies {
+		if ctx.Err() != nil {
+			break
+		}
+		req := queue[0]
+		queue = queue[1:]
+
+		chosen, depErr := s.pickCompatibleDependencyVersion(req.projectID, req.versionID, activePacks, cfg)
+		if depErr != nil || chosen == nil {
+			errText := "No compatible version found for target release"
+			if depErr != nil {
+				errText = depErr.Error()
+			}
+			missingList = append(missingList, MissingDependency{
+				ProjectID:   req.projectID,
+				ProjectName: req.projectID,
+				RequiredBy:  requiredByMap[req.projectID],
+				Error:       errText,
+			})
+			continue
+		}
+
+		file, fErr := selectDownloadFile(*chosen)
+		if fErr != nil {
+			missingList = append(missingList, MissingDependency{
+				ProjectID:     req.projectID,
+				ProjectName:   req.projectID,
+				VersionID:     chosen.ID,
+				VersionNumber: chosen.VersionNumber,
+				RequiredBy:    requiredByMap[req.projectID],
+				Error:         fErr.Error(),
+			})
+			continue
+		}
+
+		present[req.projectID] = true
+		activePacks = append(activePacks, packCandidateSet{
+			fileName:   file.Filename,
+			current:    chosen,
+			candidates: []modrinthVersion{*chosen},
+		})
+
+		entry := MissingDependency{
+			ProjectID:     req.projectID,
+			ProjectName:   req.projectID,
+			VersionID:     chosen.ID,
+			VersionNumber: chosen.VersionNumber,
+			FileName:      file.Filename,
+			RequiredBy:    requiredByMap[req.projectID],
+		}
+		idx := len(missingList)
+		missingList = append(missingList, entry)
+		downloadList = append(downloadList, resolvedMissingDep{
+			info:    entry,
+			version: chosen,
+		})
+
+		if req.depth < 4 {
+			depOwner := chosen.Name
+			if strings.TrimSpace(depOwner) == "" {
+				depOwner = file.Filename
+			}
+			for _, sub := range chosen.Dependencies {
+				if sub.DependencyType != "required" || strings.TrimSpace(sub.ProjectID) == "" {
+					continue
+				}
+				if present[sub.ProjectID] {
+					continue
+				}
+				addRequiredBy(sub.ProjectID, depOwner)
+				if !queued[sub.ProjectID] {
+					queued[sub.ProjectID] = true
+					queue = append(queue, depRequest{
+						projectID:  sub.ProjectID,
+						versionID:  sub.VersionID,
+						requiredBy: depOwner,
+						depth:      req.depth + 1,
+					})
+				}
+			}
+		}
+		_ = idx
+	}
+
+	// Enrich human-readable Modrinth project names when available.
+	if len(missingList) > 0 {
+		ids := make([]string, len(missingList))
+		for i, m := range missingList {
+			ids[i] = m.ProjectID
+		}
+		if projects, pErr := s.catalog.ProjectsByIDs(ids); pErr == nil {
+			for i := range missingList {
+				if proj, exists := projects[missingList[i].ProjectID]; exists && strings.TrimSpace(proj.Title) != "" {
+					missingList[i].ProjectName = proj.Title
+				}
+			}
+			for i := range downloadList {
+				if proj, exists := projects[downloadList[i].info.ProjectID]; exists && strings.TrimSpace(proj.Title) != "" {
+					downloadList[i].info.ProjectName = proj.Title
+				}
+			}
+		}
+	}
+
+	return missingList, downloadList
+}
+
+func (s *ModSync) pickCompatibleDependencyVersion(
+	projectID string,
+	pinnedVersionID string,
+	activePacks []packCandidateSet,
+	cfg AppConfig,
+) (*modrinthVersion, error) {
+	versions, err := s.catalog.ProjectVersions(projectID, cfg.TargetVersion, cfg.Loader)
+	if err != nil {
+		return nil, err
+	}
+	candidates := sortPackCandidates(versions, nil)
+
+	// Prefer a pinned dependency version if it matches target Minecraft version and loader.
+	if pinnedVersionID != "" {
+		foundInCands := -1
+		for i, c := range candidates {
+			if c.ID == pinnedVersionID {
+				foundInCands = i
+				break
+			}
+		}
+		if foundInCands > 0 {
+			pinned := candidates[foundInCands]
+			reordered := append([]modrinthVersion{pinned}, candidates[:foundInCands]...)
+			candidates = append(reordered, candidates[foundInCands+1:]...)
+		} else if foundInCands < 0 {
+			if pv, vErr := s.catalog.VersionByID(pinnedVersionID); vErr == nil && pv != nil && versionMatchesConfig(*pv, cfg) {
+				candidates = append([]modrinthVersion{*pv}, candidates...)
+			}
+		}
+	}
+
+	if len(candidates) == 0 {
+		return nil, nil
+	}
+
+	testPacks := append([]packCandidateSet(nil), activePacks...)
+	depPackIdx := len(testPacks)
+	testPacks = append(testPacks, packCandidateSet{
+		fileName:   projectID,
+		current:    &modrinthVersion{ProjectID: projectID},
+		candidates: candidates,
+	})
+
+	chosen, conflicts := solveCompatibleModVersions(testPacks, cfg.Loader, s.fetchFabricMeta)
+	if reason, bad := conflicts[depPackIdx]; bad {
+		return nil, errors.New(reason)
+	}
+	picked := candidates[chosen[depPackIdx]]
+	return &picked, nil
+}
+
+func versionMatchesConfig(v modrinthVersion, cfg AppConfig) bool {
+	if target := strings.TrimSpace(cfg.TargetVersion); target != "" && len(v.GameVersions) > 0 {
+		matchedGame := false
+		for _, gv := range v.GameVersions {
+			if gv == target {
+				matchedGame = true
+				break
+			}
+		}
+		if !matchedGame {
+			return false
+		}
+	}
+	if cfg.Loader != "" && len(v.Loaders) > 0 {
+		matchedLoader := false
+		for _, ld := range v.Loaders {
+			if strings.EqualFold(ld, string(cfg.Loader)) {
+				matchedLoader = true
+				break
+			}
+		}
+		if !matchedLoader {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *ModSync) installResolvedDependency(dep resolvedMissingDep, cfg AppConfig) (*UpdateAction, string) {
+	if dep.version == nil {
+		return nil, dep.info.ProjectName + ": no compatible dependency version"
+	}
+	file, err := selectDownloadFile(*dep.version)
+	if err != nil {
+		return nil, dep.info.ProjectName + ": " + err.Error()
+	}
+
+	targetPath := filepath.Join(cfg.ModsDir, file.Filename)
+	if _, statErr := os.Stat(targetPath); statErr == nil {
+		return &UpdateAction{
+			FileName:  file.Filename,
+			Action:    "up_to_date",
+			ToVersion: dep.version.VersionNumber,
+			Message:   "Dependency already present",
+		}, ""
+	}
+
+	if err := downloadAndReplace(s.catalog, file.URL, targetPath, ""); err != nil {
+		return nil, file.Filename + ": " + err.Error()
+	}
+
+	reqMsg := "Required dependency installed"
+	if len(dep.info.RequiredBy) > 0 {
+		reqMsg = "Required by " + strings.Join(dep.info.RequiredBy, ", ")
+	}
+	return &UpdateAction{
+		FileName:  file.Filename,
+		Action:    "installed_dep",
+		ToVersion: dep.version.VersionNumber,
+		Message:   reqMsg,
 	}, ""
 }
 
@@ -323,8 +906,10 @@ func emitProgress(fn ProgressFunc, current int, total int, message string) {
 
 func scanModsDir(dir string, missingOK bool) (ScanResult, error) {
 	result := ScanResult{
-		Mods:   make([]ModEntry, 0),
-		Errors: make([]string, 0),
+		Mods:                make([]ModEntry, 0),
+		Errors:              make([]string, 0),
+		BackupMods:          make([]ModEntry, 0),
+		MissingDependencies: make([]MissingDependency, 0),
 	}
 
 	if strings.TrimSpace(dir) == "" {

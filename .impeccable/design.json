@@ -1,0 +1,540 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-06T13:15:00Z",
+  "title": "Design System: Mod Updater",
+  "extensions": {
+    "colorMeta": {
+      "cobalt-primary": {
+        "role": "primary",
+        "displayName": "Cobalt Primary",
+        "canonical": "#2563eb",
+        "tonalRamp": [
+          "oklch(18% 0.06 260)",
+          "oklch(28% 0.11 260)",
+          "oklch(38% 0.16 260)",
+          "oklch(48% 0.21 260)",
+          "oklch(55% 0.22 260)",
+          "oklch(68% 0.16 260)",
+          "oklch(82% 0.08 260)",
+          "oklch(95% 0.02 260)"
+        ]
+      },
+      "cobalt-hover": {
+        "role": "primary",
+        "displayName": "Cobalt Hover",
+        "canonical": "#1d4ed8",
+        "tonalRamp": [
+          "oklch(16% 0.06 262)",
+          "oklch(26% 0.12 262)",
+          "oklch(36% 0.17 262)",
+          "oklch(46% 0.21 262)",
+          "oklch(55% 0.20 262)",
+          "oklch(68% 0.15 262)",
+          "oklch(82% 0.08 262)",
+          "oklch(95% 0.02 262)"
+        ]
+      },
+      "cobalt-soft": {
+        "role": "primary",
+        "displayName": "Cobalt Soft",
+        "canonical": "rgba(37, 99, 235, 0.1)",
+        "tonalRamp": [
+          "oklch(18% 0.04 260)",
+          "oklch(28% 0.06 260)",
+          "oklch(40% 0.08 260)",
+          "oklch(54% 0.09 260)",
+          "oklch(68% 0.08 260)",
+          "oklch(80% 0.06 260)",
+          "oklch(90% 0.03 260)",
+          "oklch(96% 0.015 260)"
+        ]
+      },
+      "cobalt-tint": {
+        "role": "primary",
+        "displayName": "Cobalt Tint",
+        "canonical": "#eff6ff",
+        "tonalRamp": [
+          "oklch(18% 0.03 255)",
+          "oklch(30% 0.05 255)",
+          "oklch(44% 0.06 255)",
+          "oklch(58% 0.06 255)",
+          "oklch(72% 0.05 255)",
+          "oklch(84% 0.04 255)",
+          "oklch(92% 0.025 255)",
+          "oklch(97% 0.015 255)"
+        ]
+      },
+      "cobalt-tint-hover": {
+        "role": "primary",
+        "displayName": "Cobalt Tint Hover",
+        "canonical": "#dbeafe",
+        "tonalRamp": [
+          "oklch(18% 0.04 254)",
+          "oklch(30% 0.06 254)",
+          "oklch(44% 0.07 254)",
+          "oklch(58% 0.08 254)",
+          "oklch(72% 0.07 254)",
+          "oklch(84% 0.06 254)",
+          "oklch(92% 0.04 254)",
+          "oklch(96% 0.02 254)"
+        ]
+      },
+      "cobalt-deep-ink": {
+        "role": "primary",
+        "displayName": "Cobalt Deep Ink",
+        "canonical": "#1e40af",
+        "tonalRamp": [
+          "oklch(16% 0.06 264)",
+          "oklch(26% 0.11 264)",
+          "oklch(38% 0.16 264)",
+          "oklch(48% 0.18 264)",
+          "oklch(60% 0.15 264)",
+          "oklch(72% 0.11 264)",
+          "oklch(84% 0.06 264)",
+          "oklch(95% 0.02 264)"
+        ]
+      },
+      "cobalt-notice-ink": {
+        "role": "primary",
+        "displayName": "Cobalt Notice Ink",
+        "canonical": "#1e3a8a",
+        "tonalRamp": [
+          "oklch(15% 0.06 265)",
+          "oklch(24% 0.10 265)",
+          "oklch(35% 0.14 265)",
+          "oklch(46% 0.16 265)",
+          "oklch(58% 0.13 265)",
+          "oklch(70% 0.10 265)",
+          "oklch(83% 0.05 265)",
+          "oklch(95% 0.02 265)"
+        ]
+      },
+      "slate-canvas": {
+        "role": "neutral",
+        "displayName": "Slate Canvas",
+        "canonical": "#f3f4f6",
+        "tonalRamp": [
+          "oklch(17% 0.008 255)",
+          "oklch(28% 0.008 255)",
+          "oklch(40% 0.008 255)",
+          "oklch(54% 0.008 255)",
+          "oklch(68% 0.006 255)",
+          "oklch(80% 0.005 255)",
+          "oklch(90% 0.004 255)",
+          "oklch(96% 0.003 255)"
+        ]
+      },
+      "sheet-white": {
+        "role": "neutral",
+        "displayName": "Sheet White",
+        "canonical": "#ffffff",
+        "tonalRamp": [
+          "oklch(16% 0 0)",
+          "oklch(28% 0 0)",
+          "oklch(40% 0 0)",
+          "oklch(54% 0 0)",
+          "oklch(68% 0 0)",
+          "oklch(82% 0 0)",
+          "oklch(92% 0 0)",
+          "oklch(100% 0 0)"
+        ]
+      },
+      "surface-subtle": {
+        "role": "neutral",
+        "displayName": "Surface Subtle",
+        "canonical": "#f9fafb",
+        "tonalRamp": [
+          "oklch(17% 0.006 255)",
+          "oklch(28% 0.006 255)",
+          "oklch(40% 0.006 255)",
+          "oklch(54% 0.005 255)",
+          "oklch(68% 0.005 255)",
+          "oklch(82% 0.004 255)",
+          "oklch(92% 0.003 255)",
+          "oklch(98% 0.002 255)"
+        ]
+      },
+      "hairline-border": {
+        "role": "neutral",
+        "displayName": "Hairline Border",
+        "canonical": "#e5e7eb",
+        "tonalRamp": [
+          "oklch(17% 0.009 258)",
+          "oklch(28% 0.009 258)",
+          "oklch(40% 0.009 258)",
+          "oklch(54% 0.009 258)",
+          "oklch(68% 0.008 258)",
+          "oklch(80% 0.007 258)",
+          "oklch(90% 0.006 258)",
+          "oklch(96% 0.004 258)"
+        ]
+      },
+      "input-border": {
+        "role": "neutral",
+        "displayName": "Input Border",
+        "canonical": "#d1d5db",
+        "tonalRamp": [
+          "oklch(17% 0.011 258)",
+          "oklch(28% 0.011 258)",
+          "oklch(40% 0.011 258)",
+          "oklch(54% 0.011 258)",
+          "oklch(68% 0.010 258)",
+          "oklch(80% 0.009 258)",
+          "oklch(88% 0.008 258)",
+          "oklch(95% 0.005 258)"
+        ]
+      },
+      "placeholder-gray": {
+        "role": "neutral",
+        "displayName": "Placeholder Gray",
+        "canonical": "#6b7280",
+        "tonalRamp": [
+          "oklch(18% 0.014 260)",
+          "oklch(28% 0.016 260)",
+          "oklch(42% 0.017 260)",
+          "oklch(55% 0.018 260)",
+          "oklch(66% 0.015 260)",
+          "oklch(78% 0.011 260)",
+          "oklch(88% 0.007 260)",
+          "oklch(95% 0.004 260)"
+        ]
+      },
+      "muted-slate": {
+        "role": "neutral",
+        "displayName": "Muted Slate",
+        "canonical": "#4b5563",
+        "tonalRamp": [
+          "oklch(18% 0.016 260)",
+          "oklch(30% 0.018 260)",
+          "oklch(44% 0.020 260)",
+          "oklch(55% 0.018 260)",
+          "oklch(67% 0.015 260)",
+          "oklch(79% 0.011 260)",
+          "oklch(89% 0.007 260)",
+          "oklch(95% 0.004 260)"
+        ]
+      },
+      "slate-ink": {
+        "role": "neutral",
+        "displayName": "Slate Ink",
+        "canonical": "#111827",
+        "tonalRamp": [
+          "oklch(15% 0.020 262)",
+          "oklch(22% 0.025 262)",
+          "oklch(34% 0.024 262)",
+          "oklch(46% 0.020 262)",
+          "oklch(60% 0.016 262)",
+          "oklch(74% 0.012 262)",
+          "oklch(86% 0.008 262)",
+          "oklch(95% 0.004 262)"
+        ]
+      },
+      "emerald-status": {
+        "role": "semantic",
+        "displayName": "Emerald Status",
+        "canonical": "#047857",
+        "tonalRamp": [
+          "oklch(18% 0.05 162)",
+          "oklch(30% 0.09 162)",
+          "oklch(42% 0.12 162)",
+          "oklch(51% 0.13 162)",
+          "oklch(64% 0.12 162)",
+          "oklch(76% 0.09 162)",
+          "oklch(88% 0.05 162)",
+          "oklch(96% 0.02 162)"
+        ]
+      },
+      "emerald-surface": {
+        "role": "semantic",
+        "displayName": "Emerald Surface",
+        "canonical": "#ecfdf5",
+        "tonalRamp": [
+          "oklch(18% 0.03 160)",
+          "oklch(30% 0.05 160)",
+          "oklch(44% 0.06 160)",
+          "oklch(58% 0.06 160)",
+          "oklch(72% 0.05 160)",
+          "oklch(84% 0.04 160)",
+          "oklch(92% 0.03 160)",
+          "oklch(97% 0.02 160)"
+        ]
+      },
+      "amber-status": {
+        "role": "semantic",
+        "displayName": "Amber Status",
+        "canonical": "#b45309",
+        "tonalRamp": [
+          "oklch(18% 0.05 62)",
+          "oklch(30% 0.09 62)",
+          "oklch(44% 0.13 62)",
+          "oklch(55% 0.15 62)",
+          "oklch(67% 0.14 62)",
+          "oklch(78% 0.11 62)",
+          "oklch(89% 0.06 62)",
+          "oklch(96% 0.02 62)"
+        ]
+      },
+      "amber-surface": {
+        "role": "semantic",
+        "displayName": "Amber Surface",
+        "canonical": "#fffbeb",
+        "tonalRamp": [
+          "oklch(18% 0.03 92)",
+          "oklch(30% 0.05 92)",
+          "oklch(44% 0.06 92)",
+          "oklch(58% 0.06 92)",
+          "oklch(72% 0.05 92)",
+          "oklch(84% 0.04 92)",
+          "oklch(93% 0.03 92)",
+          "oklch(98% 0.02 92)"
+        ]
+      },
+      "amber-notice-ink": {
+        "role": "semantic",
+        "displayName": "Amber Notice Ink",
+        "canonical": "#78350f",
+        "tonalRamp": [
+          "oklch(16% 0.05 56)",
+          "oklch(28% 0.08 56)",
+          "oklch(40% 0.10 56)",
+          "oklch(52% 0.11 56)",
+          "oklch(64% 0.10 56)",
+          "oklch(76% 0.08 56)",
+          "oklch(88% 0.05 56)",
+          "oklch(95% 0.02 56)"
+        ]
+      },
+      "crimson-status": {
+        "role": "semantic",
+        "displayName": "Crimson Status",
+        "canonical": "#b91c1c",
+        "tonalRamp": [
+          "oklch(18% 0.07 26)",
+          "oklch(30% 0.12 26)",
+          "oklch(42% 0.17 26)",
+          "oklch(50% 0.19 26)",
+          "oklch(63% 0.16 26)",
+          "oklch(75% 0.12 26)",
+          "oklch(87% 0.06 26)",
+          "oklch(96% 0.02 26)"
+        ]
+      },
+      "crimson-surface": {
+        "role": "semantic",
+        "displayName": "Crimson Surface",
+        "canonical": "#fef2f2",
+        "tonalRamp": [
+          "oklch(18% 0.03 20)",
+          "oklch(30% 0.05 20)",
+          "oklch(44% 0.06 20)",
+          "oklch(58% 0.06 20)",
+          "oklch(72% 0.05 20)",
+          "oklch(84% 0.04 20)",
+          "oklch(92% 0.03 20)",
+          "oklch(97% 0.015 20)"
+        ]
+      },
+      "crimson-notice-ink": {
+        "role": "semantic",
+        "displayName": "Crimson Notice Ink",
+        "canonical": "#7f1d1d",
+        "tonalRamp": [
+          "oklch(16% 0.06 24)",
+          "oklch(28% 0.10 24)",
+          "oklch(38% 0.13 24)",
+          "oklch(49% 0.14 24)",
+          "oklch(61% 0.12 24)",
+          "oklch(74% 0.09 24)",
+          "oklch(86% 0.05 24)",
+          "oklch(95% 0.02 24)"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "Top command bar application title (h1)."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Slide-over drawer headings (h2) for Settings, Backed-up mods, and System Diagnostics."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Root document body text baseline."
+      },
+      "body-compact": {
+        "displayName": "Body Compact",
+        "purpose": "Buttons, form labels, text inputs, selects, notice cards, and mod row titles."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Status-bar labels, diagnostic field labels, filter pills, file-size chips, and compatibility sub-lines."
+      },
+      "mono": {
+        "displayName": "Mono",
+        "purpose": "Directory paths, SHA-1 digests, target version inputs, folder navigator entries, and backup filenames."
+      }
+    },
+    "shadows": [
+      {
+        "name": "drawer-elevation",
+        "value": "-8px 0 28px rgba(17, 24, 39, 0.12)",
+        "purpose": "Lateral elevation for right-hand slide-over drawers over the modal backdrop."
+      },
+      {
+        "name": "focus-ring-pointer",
+        "value": "0 0 0 3px rgba(37, 99, 235, 0.14)",
+        "purpose": "Soft cobalt focus halo on pointer-focused inputs and selects."
+      }
+    ],
+    "motion": [
+      {
+        "name": "control-transition",
+        "value": "0.14s ease",
+        "purpose": "Crisp background, border, color, and opacity transitions on buttons, inputs, and selects."
+      },
+      {
+        "name": "progress-transition",
+        "value": "width 0.2s ease",
+        "purpose": "Smooth horizontal progress bar fill updates during compatibility checks and mod downloads."
+      },
+      {
+        "name": "drawer-enter",
+        "value": "190ms cubic-bezier(0.16, 1, 0.3, 1)",
+        "purpose": "Slide-in translation from translateX(24px) for Settings, Backups, and Diagnostics drawers."
+      },
+      {
+        "name": "reduced-motion",
+        "value": "none",
+        "purpose": "Disables drawer animations and control/progress transitions under prefers-reduced-motion: reduce."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "tablet",
+        "value": "820px"
+      },
+      {
+        "name": "mobile",
+        "value": "560px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Single active workflow action (Scan, Check Updates, Update, or Install Dependencies).",
+      "html": "<button type=\"button\" class=\"ds-btn-primary\">Check Updates</button>",
+      "css": ".ds-btn-primary { font-family: var(--font-body, -apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif); border: 1px solid transparent; border-radius: var(--radius-md, 8px); padding: 7px var(--space-3, 12px); font-size: var(--text-sm, 0.875rem); line-height: var(--leading-sm, 1.45); font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 6px; background: var(--accent, #2563eb); color: #ffffff; transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease, opacity 0.14s ease; } .ds-btn-primary:hover { background: var(--accent-hover, #1d4ed8); } .ds-btn-primary:focus-visible { outline: 2px solid var(--accent, #2563eb); outline-offset: 2px; } .ds-btn-primary:disabled { opacity: 0.5; cursor: not-allowed; }"
+    },
+    {
+      "name": "Secondary Button",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "Soft cobalt nudge button used when a scanned workspace is ready for Check Updates.",
+      "html": "<button type=\"button\" class=\"ds-btn-secondary\">Check Updates</button>",
+      "css": ".ds-btn-secondary { font-family: var(--font-body, -apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif); border: 1px solid rgba(37, 99, 235, 0.28); border-radius: var(--radius-md, 8px); padding: 7px var(--space-3, 12px); font-size: var(--text-sm, 0.875rem); line-height: var(--leading-sm, 1.45); font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 6px; background: #eff6ff; color: #1e40af; transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease, opacity 0.14s ease; } .ds-btn-secondary:hover { background: #dbeafe; } .ds-btn-secondary:focus-visible { outline: 2px solid var(--accent, #2563eb); outline-offset: 2px; } .ds-btn-secondary:disabled { opacity: 0.5; cursor: not-allowed; }"
+    },
+    {
+      "name": "Ghost Button",
+      "kind": "button",
+      "refersTo": "button-ghost",
+      "description": "Neutral utility and secondary action button (Backups, Diagnostics, Cancel, Close).",
+      "html": "<button type=\"button\" class=\"ds-btn-ghost\">Backups (3)</button>",
+      "css": ".ds-btn-ghost { font-family: var(--font-body, -apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif); border: 1px solid var(--panel-border, #e5e7eb); border-radius: var(--radius-md, 8px); padding: 7px var(--space-3, 12px); font-size: var(--text-sm, 0.875rem); line-height: var(--leading-sm, 1.45); font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 6px; background: var(--panel, #ffffff); color: var(--ink, #111827); transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease, opacity 0.14s ease; } .ds-btn-ghost:hover { background: var(--surface-subtle, #f9fafb); border-color: #d1d5db; } .ds-btn-ghost:focus-visible { outline: 2px solid var(--accent, #2563eb); outline-offset: 2px; } .ds-btn-ghost:disabled { opacity: 0.5; cursor: not-allowed; }"
+    },
+    {
+      "name": "Config Summary Pill",
+      "kind": "nav",
+      "refersTo": "config-pill",
+      "description": "Interactive topbar trigger summarizing target Minecraft version, loader, warning dot, and mods folder tail.",
+      "html": "<div class=\"ds-topbar-group\"><span class=\"ds-brand-icon\" aria-hidden=\"true\"><svg viewBox=\"0 0 24 24\"><rect x=\"4\" y=\"4\" width=\"7\" height=\"7\" rx=\"1.5\" /><rect x=\"13\" y=\"4\" width=\"7\" height=\"7\" rx=\"1.5\" /><rect x=\"4\" y=\"13\" width=\"7\" height=\"7\" rx=\"1.5\" /><path d=\"M16.5 13v7\" /><path d=\"M13 16.5h7\" /></svg></span><button type=\"button\" class=\"ds-config-pill\"><span class=\"ds-config-dot\" aria-hidden=\"true\"></span><span class=\"ds-config-target\">MC 1.21.4 · Fabric</span><span class=\"ds-config-path\">…/minecraft/mods</span><span>Settings</span></button></div>",
+      "css": ".ds-topbar-group { display: inline-flex; align-items: center; gap: var(--space-3, 12px); font-family: var(--font-body, -apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif); } .ds-brand-icon { width: 28px; height: 28px; border-radius: var(--radius-md, 8px); background: var(--accent, #2563eb); color: #ffffff; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; } .ds-brand-icon svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.85; stroke-linecap: round; stroke-linejoin: round; } .ds-config-pill { display: inline-flex; align-items: center; gap: var(--space-2, 8px); padding: 5px var(--space-3, 12px); border-radius: var(--radius-md, 8px); background: var(--surface-subtle, #f9fafb); border: 1px solid var(--panel-border, #e5e7eb); color: var(--ink, #111827); font-size: var(--text-xs, 0.75rem); line-height: var(--leading-xs, 1.4); font-weight: 600; cursor: pointer; transition: background-color 0.14s ease, border-color 0.14s ease; } .ds-config-pill:hover { background: #eef2ff; border-color: rgba(37, 99, 235, 0.35); } .ds-config-pill:focus-visible { outline: 2px solid var(--accent, #2563eb); outline-offset: 2px; } .ds-config-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--amber, #b45309); flex-shrink: 0; } .ds-config-target { white-space: nowrap; } .ds-config-path { font-family: var(--font-mono, ui-monospace, \"SFMono-Regular\", Menlo, Consolas, monospace); color: var(--muted, #4b5563); font-weight: 500; max-width: 210px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }"
+    },
+    {
+      "name": "Status Filter Pills",
+      "kind": "chip",
+      "refersTo": "filter-pill",
+      "description": "Segmented workbench toolbar pills for filtering mods by compatibility resolution status.",
+      "html": "<div class=\"ds-filter-pills\" role=\"group\" aria-label=\"Filter mods by status\"><button type=\"button\" class=\"ds-filter-pill ds-filter-pill-active\" aria-pressed=\"true\">All (14)</button><button type=\"button\" class=\"ds-filter-pill\" aria-pressed=\"false\">Updates (3)</button><button type=\"button\" class=\"ds-filter-pill\" aria-pressed=\"false\">Conflicts (1)</button><button type=\"button\" class=\"ds-filter-pill\" aria-pressed=\"false\">Up to date (9)</button></div>",
+      "css": ".ds-filter-pills { display: flex; flex-wrap: wrap; gap: var(--space-1, 4px); font-family: var(--font-body, -apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif); } .ds-filter-pill { padding: 4px var(--space-2, 8px); font-size: var(--text-xs, 0.75rem); line-height: var(--leading-xs, 1.4); font-weight: 600; border-radius: var(--radius-pill, 999px); background: var(--surface-subtle, #f9fafb); border: 1px solid var(--panel-border, #e5e7eb); color: var(--muted, #4b5563); cursor: pointer; font-variant-numeric: tabular-nums; transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease; } .ds-filter-pill:hover { border-color: #d1d5db; color: var(--ink, #111827); } .ds-filter-pill.ds-filter-pill-active { background: var(--ink, #111827); border-color: var(--ink, #111827); color: #ffffff; } .ds-filter-pill:focus-visible { outline: 2px solid var(--accent, #2563eb); outline-offset: 2px; }"
+    },
+    {
+      "name": "Search & Form Input",
+      "kind": "input",
+      "refersTo": "input-field",
+      "description": "Single-line text and search input with subtle border, cobalt focus halo, and crimson invalid state.",
+      "html": "<div class=\"ds-input-stack\"><input type=\"search\" class=\"ds-search-input\" placeholder=\"Filter mods... (/)\" aria-label=\"Filter mods by name\" /><input type=\"text\" class=\"ds-mono-input\" value=\"1.21.4\" aria-label=\"Target Minecraft version\" /></div>",
+      "css": ".ds-input-stack { display: flex; flex-wrap: wrap; gap: var(--space-2, 8px); font-family: var(--font-body, -apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif); } .ds-search-input, .ds-mono-input { border: 1px solid #d1d5db; border-radius: var(--radius-md, 8px); background: var(--panel, #ffffff); color: var(--ink, #111827); caret-color: var(--accent, #2563eb); transition: border-color 0.14s ease, box-shadow 0.14s ease; } .ds-search-input { width: 220px; padding: 5px var(--space-3, 12px); font-size: var(--text-xs, 0.75rem); line-height: var(--leading-xs, 1.4); background: var(--surface-subtle, #f9fafb); } .ds-mono-input { width: 160px; padding: 7px var(--space-3, 12px); font-size: var(--text-sm, 0.875rem); line-height: var(--leading-sm, 1.45); font-family: var(--font-mono, ui-monospace, \"SFMono-Regular\", Menlo, Consolas, monospace); font-variant-numeric: tabular-nums; } .ds-search-input::placeholder, .ds-mono-input::placeholder { color: var(--placeholder, #6b7280); } .ds-search-input:focus, .ds-mono-input:focus { outline: none; border-color: var(--accent, #2563eb); } .ds-search-input:focus:not(:focus-visible), .ds-mono-input:focus:not(:focus-visible) { box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.14); } .ds-search-input:focus-visible, .ds-mono-input:focus-visible { outline: 2px solid var(--accent, #2563eb); outline-offset: 2px; }"
+    },
+    {
+      "name": "Mod Manifest Row",
+      "kind": "custom",
+      "refersTo": "workbench-card",
+      "description": "High-density 3-column workbench row showing mod identity, compatibility status, and file-size chip.",
+      "html": "<div class=\"ds-manifest-card\"><div class=\"ds-list-item\"><div class=\"ds-mod-identity\"><div class=\"ds-list-title\">sodium-fabric-0.6.5+mc1.21.4.jar</div><div class=\"ds-mod-match-sub\">Modrinth 0.6.5+mc1.21.4 · Sodium</div></div><div class=\"ds-mod-status-col\"><div class=\"ds-list-sub ds-update\">Update available → 0.6.9+mc1.21.4</div></div><div class=\"ds-chip\">1.42 MB</div></div><div class=\"ds-list-item\"><div class=\"ds-mod-identity\"><div class=\"ds-list-title\">iris-fabric-1.8.1+mc1.21.4.jar</div><div class=\"ds-mod-match-sub\">Modrinth 1.8.1+mc1.21.4 · Iris Shaders</div></div><div class=\"ds-mod-status-col\"><div class=\"ds-list-sub ds-compat\">Switch → 1.8.8+mc1.21.4 (matches Sodium)</div></div><div class=\"ds-chip\">2.18 MB</div></div></div>",
+      "css": ".ds-manifest-card { background: var(--panel, #ffffff); border: 1px solid var(--panel-border, #e5e7eb); border-radius: var(--radius-lg, 12px); overflow: hidden; font-family: var(--font-body, -apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif); } .ds-list-item { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1.3fr) auto; align-items: center; gap: var(--space-3, 12px); padding: 10px var(--space-4, 16px); border-bottom: 1px solid var(--divider, #e5e7eb); } .ds-list-item:last-child { border-bottom: none; } .ds-list-item:hover { background: var(--surface-subtle, #f9fafb); } .ds-mod-identity, .ds-mod-status-col { min-width: 0; } .ds-list-title { font-weight: 600; font-size: var(--text-sm, 0.875rem); line-height: var(--leading-sm, 1.45); color: var(--ink, #111827); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .ds-mod-match-sub { font-size: var(--text-xs, 0.75rem); line-height: var(--leading-xs, 1.4); color: var(--muted, #4b5563); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .ds-list-sub { font-size: var(--text-xs, 0.75rem); line-height: var(--leading-xs, 1.4); font-variant-numeric: tabular-nums; font-weight: 600; } .ds-list-sub.ds-update { color: var(--accent, #2563eb); } .ds-list-sub.ds-compat { color: var(--amber, #b45309); } .ds-chip { font-size: var(--text-xs, 0.75rem); line-height: var(--leading-xs, 1.4); font-weight: 600; color: var(--muted, #4b5563); background: var(--surface-subtle, #f9fafb); border: 1px solid var(--panel-border, #e5e7eb); padding: 2px var(--space-2, 8px); border-radius: var(--radius-pill, 999px); font-variant-numeric: tabular-nums; white-space: nowrap; }"
+    },
+    {
+      "name": "Dependency Notice Card",
+      "kind": "card",
+      "refersTo": "workbench-card",
+      "description": "Inline workbench alert banner surfacing missing required dependencies with chips and direct install CTA.",
+      "html": "<div class=\"ds-notice-deps\" role=\"region\" aria-label=\"Missing required dependencies\"><div class=\"ds-notice-content\"><strong>1 missing required dependency</strong><p class=\"ds-notice-sub\">Required mods not found in your mods folder. Install now or let Update download them automatically.</p><div class=\"ds-dep-chips\"><span class=\"ds-dep-chip\"><span>Fabric API (0.114.0+1.21.4)</span><span class=\"ds-dep-owner\">for Sodium, Iris</span></span></div></div><button type=\"button\" class=\"ds-btn-primary ds-btn-sm\">Install Dependencies (1)</button></div>",
+      "css": ".ds-notice-deps { font-family: var(--font-body, -apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif); padding: var(--space-3, 12px) var(--space-4, 16px); border-radius: var(--radius-md, 8px); background: #eff6ff; border: 1px solid rgba(37, 99, 235, 0.24); color: #1e3a8a; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3, 12px); font-size: var(--text-sm, 0.875rem); line-height: var(--leading-sm, 1.45); } .ds-notice-content { min-width: 0; flex: 1; } .ds-notice-content strong { display: block; font-weight: 700; } .ds-notice-sub { margin: 2px 0 0; font-size: var(--text-xs, 0.75rem); line-height: var(--leading-xs, 1.4); opacity: 0.92; } .ds-dep-chips { display: flex; flex-wrap: wrap; gap: var(--space-1, 4px); margin-top: var(--space-2, 8px); } .ds-dep-chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px var(--space-2, 8px); border-radius: var(--radius-sm, 6px); background: var(--panel, #ffffff); border: 1px solid rgba(37, 99, 235, 0.2); font-size: var(--text-xs, 0.75rem); line-height: var(--leading-xs, 1.4); color: var(--ink, #111827); } .ds-dep-owner { color: var(--muted, #4b5563); } .ds-btn-primary.ds-btn-sm { border: 1px solid transparent; border-radius: var(--radius-md, 8px); padding: 4px var(--space-2, 8px); font-size: var(--text-xs, 0.75rem); line-height: var(--leading-xs, 1.4); font-weight: 600; cursor: pointer; background: var(--accent, #2563eb); color: #ffffff; transition: background-color 0.14s ease; } .ds-btn-primary.ds-btn-sm:hover { background: var(--accent-hover, #1d4ed8); } .ds-btn-primary.ds-btn-sm:focus-visible { outline: 2px solid var(--accent, #2563eb); outline-offset: 2px; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Precision Mod Workbench",
+    "overview": "Mod Updater is a standalone Wails desktop utility built around a calm, high-density operational canvas inside a `1024×768` window. Rather than permanently splitting the screen between configuration forms and results, the system dedicates the full viewport to a crisp white manifest sheet resting on a cool slate ground, bounded by `1px` hairline borders and zero-fluff controls.\n\nEvery surface separates preparation from disk mutation. Secondary tasks—choosing the OS config `mods` folder, editing backup paths, inspecting staged backups, and viewing system diagnostics—live inside right-hand slide-over drawers so the top command bar and scannable mod manifest stay uncluttered during the core `Scan` → `Check Updates` → `Update` workflow. Confirmed visual rejections include permanent two-column settings/results split cards and all-in-one game launcher chrome.",
+    "keyCharacteristics": [
+      "Full-width manifest workbench (`max-width: 1120px`) paired with slide-over drawers (`min(460px, 100vw)`) for Settings, Backups, and Diagnostics.",
+      "Crisp tonal layering (`#f3f4f6` ground, `#ffffff` sheets, `#f9fafb` recessed wells) and `1px` hairline dividers instead of resting drop shadows.",
+      "System sans UI typography paired with tabular monospace paths, version tags, file sizes, and SHA-1 diagnostics.",
+      "Single cobalt action accent guiding the active workflow step, with emerald, amber, and crimson strictly scoped to compatibility and safety states."
+    ],
+    "rules": [
+      {
+        "name": "The Single Action Accent Rule",
+        "body": "Cobalt (`cobalt-primary`) highlights at most one active next workflow step (`Scan`, `Check Updates`, or `Update`), dependency installs, and focus states; inactive controls stay neutral.",
+        "section": "colors"
+      },
+      {
+        "name": "The Semantic Status Separation Rule",
+        "body": "Emerald, amber, and crimson are reserved strictly for compatibility states, preflight warnings, conflict alerts, and destructive cancellations—never for decorative chrome.",
+        "section": "colors"
+      },
+      {
+        "name": "The Tabular Identifier Rule",
+        "body": "Apply `font-variant-numeric: tabular-nums` on progress readouts, metadata counters, file-size chips, and version status lines so numeric columns never jitter as rows update.",
+        "section": "typography"
+      },
+      {
+        "name": "The Compact Scale Rule",
+        "body": "Keep page and drawer headings at `1.25rem` and `1.125rem` respectively so the mod manifest row list claims maximum vertical real estate.",
+        "section": "typography"
+      },
+      {
+        "name": "The Flat Sheet Rule",
+        "body": "Resting cards, notice banners, toolbars, and manifest rows use `1px` `#e5e7eb` hairline borders on flat `#ffffff` or `#f9fafb` fills—never ambient drop shadows.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "Do dedicate the full `.workbench` width to the mod manifest and tuck Settings, Backups, and Diagnostics into slide-over `.drawer-panel` sheets (`min(460px, 100vw)`).",
+      "Do highlight only the next logical workflow action (`Scan`, `Check Updates`, or `Update`) as `.primary` cobalt (`#2563eb`).",
+      "Do convey depth with `#ffffff` sheets over `#f3f4f6` ground and `1px` `#e5e7eb` hairline borders, reserving shadows for `.drawer-panel`.",
+      "Do enforce `font-variant-numeric: tabular-nums` and `--font-mono` on paths, SHA-1 hashes, sizes, counts, and version numbers.",
+      "Do support keyboard workflows (`/`, `⌘S`/`Ctrl+S`, `Esc`), `:focus-visible` `2px` cobalt outlines, and `@media (prefers-reduced-motion: reduce)`."
+    ],
+    "donts": [
+      "Don't restore a permanent two-column split layout or mimic all-in-one game launcher sidebars and chrome.",
+      "Don't add box shadows to resting cards, notice banners, buttons, or manifest rows.",
+      "Don't use semantic emerald (`#047857`), amber (`#b45309`), or crimson (`#b91c1c`) outside compatibility states, preflight warnings, conflict alerts, or active cancel actions.",
+      "Don't omit preflight visibility or confirm-before-update summaries before mutating files in the player's `mods` folder."
+    ]
+  }
+}

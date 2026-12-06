@@ -18,6 +18,10 @@ export function GetDiagnostics() {
   return window['go']['main']['App']['GetDiagnostics']();
 }
 
+export function InstallDependencies() {
+  return window['go']['main']['App']['InstallDependencies']();
+}
+
 export function ResolveMods() {
   return window['go']['main']['App']['ResolveMods']();
 }

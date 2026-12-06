@@ -10,6 +10,8 @@ export function GetConfig():Promise<main.AppConfig>;
 
 export function GetDiagnostics():Promise<main.Diagnostics>;
 
+export function InstallDependencies():Promise<main.UpdateResult>;
+
 export function ResolveMods():Promise<main.ScanResult>;
 
 export function SaveConfig(arg1:main.AppConfig):Promise<void>;

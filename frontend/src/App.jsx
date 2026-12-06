@@ -4,12 +4,13 @@ import {
     BrowseDirectories,
     CancelOperation,
     GetConfig,
+    GetDiagnostics,
+    InstallDependencies,
+    ResolveMods,
     SaveConfig,
     ScanMods,
-    ResolveMods,
-    UpdateMods,
-    GetDiagnostics,
     SelectDirectory,
+    UpdateMods,
 } from '../wailsjs/go/main/App';
 import { EventsOff, EventsOn } from '../wailsjs/runtime/runtime';
 
@@ -18,7 +19,7 @@ const loaderOptions = [
     { value: 'forge', label: 'Forge' },
 ];
 
-const versionSuggestions = ['1.21.4', '1.21.1', '1.20.4', '1.20.1', '1.19.2'];
+const versionSuggestions = ['26.3', '1.21.4', '1.21.1', '1.20.4', '1.20.1', '1.19.2'];
 
 const emptyConfig = {
     modsDir: '',
@@ -28,7 +29,14 @@ const emptyConfig = {
     autoRestore: true,
 };
 
-const emptyScan = { mods: [], errors: [], backupCount: 0, backupMods: [] };
+const emptyScan = {
+    mods: [],
+    errors: [],
+    backupCount: 0,
+    backupMods: [],
+    missingDependencies: [],
+};
+
 const emptyUpdateResult = { actions: [], errors: [] };
 
 function normalizeConfigValues(cfg) {
@@ -81,7 +89,8 @@ function pluralize(count, singular, plural = `${singular}s`) {
 
 function formatPathTail(path) {
     const trimmed = (path || '').trim();
-    if (trimmed.length <= 20) return '';
+    if (!trimmed) return '';
+    if (trimmed.length <= 20) return trimmed;
     const parts = trimmed.split(/[\\/]/).filter(Boolean);
     if (parts.length <= 2) return trimmed;
     return `…/${parts.slice(-2).join('/')}`;
@@ -108,7 +117,7 @@ function getTargetVersionWarning(version) {
     const trimmed = (version || '').trim();
     if (!trimmed) return '';
     const looksValid = /^(\d+\.\d+(?:\.\d+)?(?:-(?:pre|rc)\d+)?|\d{2}w\d{2}[a-z])$/i.test(trimmed);
-    return looksValid ? '' : 'Expected a Minecraft version like 1.21.1 or 1.20.4.';
+    return looksValid ? '' : 'Expected a Minecraft version like 26.3 or 1.21.4.';
 }
 
 function mapActionsToMods(mods, actions, prevFileNames) {
@@ -138,7 +147,10 @@ function mapActionsToMods(mods, actions, prevFileNames) {
         const replacement = remainingActions.find(
             (action) =>
                 !usedActions.has(action) &&
-                (action.action === 'updated' || action.action === 'downgraded' || action.action === 'restored') &&
+                (action.action === 'updated' ||
+                    action.action === 'downgraded' ||
+                    action.action === 'restored' ||
+                    action.action === 'installed_dep') &&
                 action.toVersion &&
                 mod.fileName.includes(action.toVersion)
         );
@@ -153,15 +165,24 @@ function mapActionsToMods(mods, actions, prevFileNames) {
 
 const actionLabels = {
     updated: 'Updated',
-    downgraded: 'Downgraded',
+    downgraded: 'Adjusted',
     backed_up: 'Backed up',
     restored: 'Restored',
     up_to_date: 'Up to date',
     skipped: 'Skipped',
+    installed_dep: 'Dependency added',
 };
 
 function getActionLabel(action) {
     return actionLabels[action] || action.replaceAll('_', ' ');
+}
+
+function isModConflict(mod) {
+    return Boolean(mod.match && mod.error);
+}
+
+function isModCompatSwitch(mod) {
+    return Boolean(mod.update?.isUpdate && mod.update?.reason);
 }
 
 function DirectoryField({
@@ -181,7 +202,7 @@ function DirectoryField({
     onSelect,
 }) {
     const errorId = error ? `${id}-error` : undefined;
-    const tail = formatPathTail(value);
+    const tail = value.trim().length > 20 ? formatPathTail(value) : '';
     return (
         <div className="field">
             <div className="field-label-row">
@@ -240,7 +261,7 @@ function ErrorList({ title, errors }) {
     }
 
     return (
-        <div className="errors" role="alert">
+        <div className="notice-card errors" role="alert">
             <h3>{title}</h3>
             <ul>
                 {errors.map((error, index) => (
@@ -268,7 +289,7 @@ function App() {
     const [statusFilter, setStatusFilter] = useState('all');
     const [updateResult, setUpdateResult] = useState(emptyUpdateResult);
     const [postUpdateActions, setPostUpdateActions] = useState({});
-    const [showBackups, setShowBackups] = useState(false);
+    const [activeDrawer, setActiveDrawer] = useState('none');
     const [savedLocally, setSavedLocally] = useState(false);
     const [copiedShaFile, setCopiedShaFile] = useState('');
     const [browsingModsFolder, setBrowsingModsFolder] = useState(false);
@@ -283,6 +304,8 @@ function App() {
     const modsDirRef = useRef(null);
     const searchInputRef = useRef(null);
     const confirmRegionRef = useRef(null);
+    const drawerCloseRef = useRef(null);
+    const lastTriggerRef = useRef(null);
     const saveFeedbackTimerRef = useRef(null);
     const copyTimerRef = useRef(null);
 
@@ -291,6 +314,7 @@ function App() {
     const isScanning = busyAction === 'scanning';
     const isResolving = busyAction === 'resolving';
     const isUpdating = busyAction === 'updating';
+    const isInstallingDeps = busyAction === 'installing_deps';
 
     const isDirty = useMemo(() => !configsEqual(config, savedConfig), [config, savedConfig]);
     const isResolvedCurrent =
@@ -310,6 +334,15 @@ function App() {
     const backupCount = hasScanned
         ? scan.backupCount ?? backupMods.length
         : diagnostics?.backupCount ?? backupMods.length;
+
+    const missingDeps = useMemo(
+        () => (isResolvedCurrent ? scan.missingDependencies || [] : []),
+        [isResolvedCurrent, scan.missingDependencies]
+    );
+    const downloadableDepsCount = useMemo(
+        () => missingDeps.filter((dep) => !dep.error && dep.versionId).length,
+        [missingDeps]
+    );
 
     const backupFolderConflict = useMemo(
         () => isSameFolder(config.modsDir, config.backupDir),
@@ -337,6 +370,13 @@ function App() {
         [config.targetVersion]
     );
 
+    const hasConfigWarning =
+        !config.modsDir.trim() ||
+        !config.targetVersion.trim() ||
+        isDirty ||
+        backupFolderConflict ||
+        Boolean(targetVersionWarning);
+
     const isMac = useMemo(() => {
         if (diagnostics?.goOS) {
             return diagnostics.goOS.toLowerCase() === 'darwin';
@@ -347,9 +387,13 @@ function App() {
     const saveShortcut = isMac ? '⌘S' : 'Ctrl+S';
 
     const preflightCounts = useMemo(() => {
-        const counts = { updates: 0, upToDate: 0, backup: 0, unmatched: 0 };
+        const counts = { updates: 0, compat: 0, upToDate: 0, backup: 0, conflicts: 0, unmatched: 0 };
         for (const mod of scan.mods) {
-            if (mod.update?.isUpdate) {
+            if (isModConflict(mod)) {
+                counts.conflicts += 1;
+            } else if (isModCompatSwitch(mod)) {
+                counts.compat += 1;
+            } else if (mod.update?.isUpdate) {
                 counts.updates += 1;
             } else if (mod.update && !mod.update.isUpdate) {
                 counts.upToDate += 1;
@@ -366,8 +410,10 @@ function App() {
         const query = searchQuery.trim().toLowerCase();
         const activeFilter = isResolvedCurrent ? statusFilter : 'all';
         return scan.mods.filter((mod) => {
-            if (activeFilter === 'updates' && !mod.update?.isUpdate) return false;
-            if (activeFilter === 'backup' && !(mod.match && !mod.update && config.targetVersion.trim() !== '')) return false;
+            if (activeFilter === 'updates' && !(mod.update?.isUpdate && !mod.update?.reason)) return false;
+            if (activeFilter === 'compat' && !isModCompatSwitch(mod)) return false;
+            if (activeFilter === 'conflicts' && !isModConflict(mod)) return false;
+            if (activeFilter === 'backup' && !(mod.match && !mod.update && !mod.error && config.targetVersion.trim() !== '')) return false;
             if (activeFilter === 'uptodate' && !(mod.update && !mod.update.isUpdate)) return false;
             if (activeFilter === 'unmatched' && !(!mod.match && mod.error)) return false;
             if (!query) return true;
@@ -393,23 +439,41 @@ function App() {
     }, [folderListing]);
 
     const primaryStep = useMemo(() => {
-        if (isScanStale) {
-            return 'scan';
-        }
-        if (isUpdateReady) {
-            return 'update';
-        }
-        if (hasScanned && scan.mods.length > 0) {
-            return 'resolve';
-        }
+        if (isScanStale) return 'scan';
+        if (isUpdateReady) return 'update';
+        if (hasScanned && scan.mods.length > 0) return 'resolve';
         return 'scan';
     }, [isScanStale, isUpdateReady, hasScanned, scan.mods.length]);
+
+    const loaderLabel = useMemo(
+        () => loaderOptions.find((o) => o.value === config.loader)?.label || config.loader,
+        [config.loader]
+    );
 
     useEffect(() => {
         if (confirmingUpdate && confirmRegionRef.current) {
             confirmRegionRef.current.focus();
         }
     }, [confirmingUpdate]);
+
+    useEffect(() => {
+        if (activeDrawer !== 'none' && drawerCloseRef.current) {
+            drawerCloseRef.current.focus();
+        }
+    }, [activeDrawer]);
+
+    const openDrawer = (name) => {
+        lastTriggerRef.current = document.activeElement;
+        setActiveDrawer(name);
+    };
+
+    const closeDrawer = () => {
+        setActiveDrawer('none');
+        const trigger = lastTriggerRef.current;
+        if (trigger && typeof trigger.focus === 'function') {
+            window.requestAnimationFrame(() => trigger.focus());
+        }
+    };
 
     async function refreshDiagnostics() {
         try {
@@ -456,9 +520,7 @@ function App() {
 
     useEffect(() => {
         const handler = (payload) => {
-            if (!payload) {
-                return;
-            }
+            if (!payload) return;
             setProgress({
                 current: payload.current ?? 0,
                 total: payload.total ?? 0,
@@ -491,9 +553,12 @@ function App() {
                     setConfirmingUpdate(false);
                 } else if (browsingModsFolder) {
                     setBrowsingModsFolder(false);
+                } else if (activeDrawer !== 'none') {
+                    closeDrawer();
                 }
             } else if (
                 event.key === '/' &&
+                activeDrawer === 'none' &&
                 !event.metaKey &&
                 !event.ctrlKey &&
                 !event.altKey &&
@@ -644,6 +709,12 @@ function App() {
         await loadFolderListing('');
     };
 
+    const openOSConfigBrowser = async () => {
+        openDrawer('settings');
+        setBrowsingModsFolder(true);
+        await loadFolderListing('');
+    };
+
     const applyModsDirFromBrowser = (selectedPath) => {
         if (!selectedPath) return;
         applyDirectoryValue('modsDir', selectedPath);
@@ -673,16 +744,20 @@ function App() {
             errors.modsDir = 'Enter or choose a Minecraft mods folder.';
         }
         if (requireTargetVersion && !config.targetVersion.trim()) {
-            errors.targetVersion = 'Enter a target Minecraft version (e.g. 1.21.1).';
+            errors.targetVersion = 'Enter a target Minecraft version (e.g. 26.3 or 1.21.1).';
         }
         setFieldErrors(errors);
-        if (errors.modsDir) {
-            if (browsingModsFolder) setBrowsingModsFolder(false);
-            if (modsDirRef.current) modsDirRef.current.focus();
-        } else if (errors.targetVersion && targetVersionRef.current) {
-            targetVersionRef.current.focus();
+        if (errors.modsDir || errors.targetVersion) {
+            setActiveDrawer('settings');
+            if (errors.modsDir) {
+                if (browsingModsFolder) setBrowsingModsFolder(false);
+                setTimeout(() => modsDirRef.current?.focus(), 0);
+            } else if (errors.targetVersion) {
+                setTimeout(() => targetVersionRef.current?.focus(), 0);
+            }
+            return false;
         }
-        return Object.keys(errors).length === 0;
+        return true;
     };
 
     const runScan = async () => {
@@ -729,7 +804,7 @@ function App() {
         setProgress({
             current: 0,
             total: scan.mods.length,
-            message: 'Checking Modrinth compatibility...',
+            message: 'Checking Modrinth compatibility & dependencies...',
         });
         setStatus('Checking Modrinth compatibility...');
         try {
@@ -752,6 +827,51 @@ function App() {
                 const msg = formatError(err, 'Check your internet connection.');
                 setStatus('Compatibility check failed.');
                 setActionError({ message: `Compatibility check failed: ${msg}`, retry: 'resolve' });
+            }
+        } finally {
+            setBusyAction(null);
+        }
+    };
+
+    const installMissingDependencies = async () => {
+        if (isBusy) return;
+        if (!validateFields({ requireModsDir: true, requireTargetVersion: true })) return;
+
+        setBusyAction('installing_deps');
+        setActionError(null);
+        setConfirmingUpdate(false);
+        clearLocalSaveFeedback();
+        setStatus('Installing missing dependencies...');
+        setProgress({ current: 0, total: downloadableDepsCount, message: 'Downloading required dependencies...' });
+        const prevFileNames = new Set(scan.mods.map((mod) => mod.fileName));
+        try {
+            const activeCfg = isDirty ? await persistConfig(config) : config;
+            const result = await InstallDependencies();
+            setUpdateResult(result || emptyUpdateResult);
+            try {
+                const refreshed = await ResolveMods();
+                const refreshedScan = refreshed || emptyScan;
+                setScan(refreshedScan);
+                setHasScanned(true);
+                setScannedModsDir(normalizeDirPath(activeCfg.modsDir));
+                setResolvedKey(resolveKeyForConfig(activeCfg));
+                setResolvedTargetVersion(normalizeConfigValues(activeCfg).targetVersion);
+                setPostUpdateActions(
+                    mapActionsToMods(refreshedScan.mods || [], result?.actions || [], prevFileNames)
+                );
+            } catch (resolveErr) {
+                console.error(resolveErr);
+            }
+            await refreshDiagnostics();
+            setStatus('Dependencies installed.');
+        } catch (err) {
+            console.error(err);
+            if (isCanceledError(err)) {
+                setStatus('Dependency install canceled.');
+            } else {
+                const msg = formatError(err, 'Could not install dependencies.');
+                setStatus('Dependency install failed.');
+                setActionError({ message: `Dependency install failed: ${msg}`, retry: 'deps' });
             }
         } finally {
             setBusyAction(null);
@@ -849,6 +969,7 @@ function App() {
         if (target === 'save') saveConfig();
         else if (target === 'scan') runScan();
         else if (target === 'resolve') resolveMods();
+        else if (target === 'deps') installMissingDependencies();
         else if (target === 'update') confirmUpdate();
     };
 
@@ -879,354 +1000,226 @@ function App() {
         : 0;
 
     return (
-        <div className="app">
-            <header className="hero">
-                <div className="hero-title">
-                    <h1>Mod Updater</h1>
-                    <p className="subtitle">
-                        Update Fabric and Forge mods from Modrinth, with automatic backup for incompatible files.
-                    </p>
+        <div className="app-shell">
+            <header className="topbar">
+                <div className="topbar-left">
+                    <div className="brand-mark">
+                        <span className="brand-icon" aria-hidden="true">
+                            <svg viewBox="0 0 24 24">
+                                <rect x="4" y="4" width="7" height="7" rx="1.5" />
+                                <rect x="13" y="4" width="7" height="7" rx="1.5" />
+                                <rect x="4" y="13" width="7" height="7" rx="1.5" />
+                                <path d="M16.5 13v7" />
+                                <path d="M13 16.5h7" />
+                            </svg>
+                        </span>
+                        <h1>Mod Updater</h1>
+                    </div>
+
+                    <button
+                        type="button"
+                        className="config-pill"
+                        onClick={() => openDrawer('settings')}
+                        aria-expanded={activeDrawer === 'settings'}
+                        title={config.modsDir || 'Configure mods folder & target version'}
+                    >
+                        {hasConfigWarning && <span className="config-pill-dot" aria-hidden="true" />}
+                        <span className="config-pill-target">
+                            {config.targetVersion.trim()
+                                ? `MC ${config.targetVersion.trim()} · ${loaderLabel}`
+                                : `Set version · ${loaderLabel}`}
+                        </span>
+                        <span className="config-pill-path">
+                            {formatPathTail(config.modsDir) || 'Choose folder'}
+                        </span>
+                        <span>Settings</span>
+                    </button>
                 </div>
-                <div className="status-pill" role="status" aria-live="polite">
-                    <span className="status-label">Status</span>
-                    <span className="status-text">{status}</span>
+
+                <div className="topbar-actions">
+                    <div className="workflow-group">
+                        <button
+                            type="button"
+                            className={buttonStyleFor('scan')}
+                            onClick={runScan}
+                            disabled={isBusy}
+                        >
+                            {isScanning ? 'Scanning...' : 'Scan'}
+                        </button>
+                        <button
+                            type="button"
+                            className={buttonStyleFor('resolve')}
+                            onClick={resolveMods}
+                            disabled={isBusy}
+                        >
+                            {isResolving ? 'Checking...' : 'Check Updates'}
+                        </button>
+                        <button
+                            type="button"
+                            className={buttonStyleFor('update')}
+                            onClick={requestUpdate}
+                            title={
+                                isUpdateReady
+                                    ? 'Apply updates, add required dependencies, and backup incompatible mods'
+                                    : 'Run Check Updates first'
+                            }
+                            disabled={isBusy || !isUpdateReady}
+                        >
+                            {isUpdating ? 'Updating...' : 'Update'}
+                        </button>
+                        {(isResolving || isUpdating || isInstallingDeps) && (
+                            <button type="button" className="danger" onClick={cancelActiveOperation}>
+                                Cancel
+                            </button>
+                        )}
+                    </div>
+
+                    <span className="divider-v" aria-hidden="true" />
+
+                    <div className="utility-group">
+                        <button
+                            type="button"
+                            className="ghost"
+                            onClick={() => openDrawer('backups')}
+                            aria-expanded={activeDrawer === 'backups'}
+                        >
+                            Backups ({backupCount})
+                        </button>
+                        <button
+                            type="button"
+                            className="ghost"
+                            onClick={() => openDrawer('diagnostics')}
+                            aria-expanded={activeDrawer === 'diagnostics'}
+                        >
+                            Diagnostics
+                        </button>
+                    </div>
                 </div>
             </header>
 
-            <main className="grid">
-                <section className="panel settings-panel" aria-labelledby="settings-heading">
-                    <div className="panel-header">
-                        <div className="panel-title-group">
-                            <h2 id="settings-heading">Settings</h2>
-                            {isDirty && <span className="dirty-badge">Unsaved changes</span>}
-                            {!isDirty && savedLocally && (
-                                <span className="save-badge" role="status">Saved</span>
-                            )}
-                        </div>
-                        <div className="panel-actions">
-                            {isDirty && (
-                                <button
-                                    type="button"
-                                    className="ghost"
-                                    onClick={discardChanges}
-                                    disabled={isBusy}
-                                >
-                                    Discard
-                                </button>
-                            )}
-                            <button
-                                type="button"
-                                className={isDirty ? 'secondary' : 'ghost'}
-                                title={`Save settings (${saveShortcut})`}
-                                onClick={saveConfig}
-                                disabled={isBusy || !isDirty}
-                            >
-                                {isSaving ? 'Saving...' : 'Save'}
-                            </button>
-                        </div>
-                    </div>
+            <div className="status-bar" role="status" aria-live="polite">
+                <div className="status-live">
+                    <span className="status-label">Status</span>
+                    <span className="status-text">{status}</span>
+                </div>
+                <span className="status-shortcut-hint">
+                    / search · {saveShortcut} save · Esc close
+                </span>
+            </div>
 
-                    <div className="settings-stack">
-                        <DirectoryField
-                            id="modsDir"
-                            label="Mods folder"
-                            value={config.modsDir}
-                            placeholder="/path/to/.minecraft/mods"
-                            buttonLabel="Choose mods folder from OS config root"
-                            disabled={isBusy}
-                            error={fieldErrors.modsDir}
-                            inputRef={modsDirRef}
-                            headerAction={
-                                <button
-                                    type="button"
-                                    className="field-mode-btn"
-                                    aria-expanded={browsingModsFolder}
-                                    disabled={isBusy}
-                                    onClick={toggleModsFolderBrowser}
-                                >
-                                    {browsingModsFolder ? 'Type path' : 'Browse folders'}
-                                </button>
-                            }
-                            customBody={
-                                browsingModsFolder ? (
-                                    <div className="folder-browser" role="region" aria-label="Mods folder navigator">
-                                        <div className="folder-shortcuts">
-                                            {(folderListing?.shortcuts || []).map((shortcut) => (
-                                                <button
-                                                    key={shortcut.path}
-                                                    type="button"
-                                                    className={`folder-shortcut-btn ${
-                                                        folderListing?.currentPath === shortcut.path ? 'active' : ''
-                                                    }`}
-                                                    disabled={isBusy || folderLoading}
-                                                    onClick={() => loadFolderListing(shortcut.path)}
-                                                >
-                                                    {shortcut.label}
-                                                </button>
-                                            ))}
-                                            {folderListing?.parentPath && (
-                                                <button
-                                                    type="button"
-                                                    className="folder-shortcut-btn"
-                                                    disabled={isBusy || folderLoading}
-                                                    onClick={() => loadFolderListing(folderListing.parentPath)}
-                                                >
-                                                    Up
-                                                </button>
-                                            )}
-                                        </div>
+            <main className="workbench" aria-labelledby="mods-heading">
+                <h2 id="mods-heading" className="sr-only">Mod compatibility workbench</h2>
 
-                                        <div className="folder-current" title={folderListing?.currentPath || ''}>
-                                            <span className="folder-current-path mono">
-                                                {folderListing?.currentPath || 'Loading OS config folder...'}
-                                            </span>
-                                            {folderListing?.hasJarFiles && (
-                                                <span className="folder-mods-badge">.jar files</span>
-                                            )}
-                                        </div>
-
-                                        {folderError && (
-                                            <p className="field-error" role="alert">
-                                                {folderError}
-                                            </p>
-                                        )}
-
-                                        <input
-                                            type="search"
-                                            className="folder-filter-input"
-                                            value={folderFilter}
-                                            disabled={isBusy}
-                                            onChange={(e) => setFolderFilter(e.target.value)}
-                                            placeholder="Filter subfolders..."
-                                            aria-label="Filter subfolders"
-                                        />
-
-                                        <ul className="folder-list" aria-label="Subfolders">
-                                            {folderLoading ? (
-                                                <li className="folder-empty">Reading directory...</li>
-                                            ) : filteredFolders.length === 0 ? (
-                                                <li className="folder-empty">
-                                                    {folderListing?.folders?.length
-                                                        ? 'No matching subfolders.'
-                                                        : 'No subfolders inside this directory.'}
-                                                </li>
-                                            ) : (
-                                                filteredFolders.map((entry) => {
-                                                    const isMods = entry.label.toLowerCase() === 'mods';
-                                                    return (
-                                                        <li key={entry.path} className="folder-entry">
-                                                            <button
-                                                                type="button"
-                                                                className="folder-entry-btn"
-                                                                disabled={isBusy}
-                                                                onClick={() => loadFolderListing(entry.path)}
-                                                            >
-                                                                <span className="folder-entry-name">{entry.label}</span>
-                                                                {isMods && <span className="folder-mods-badge">mods</span>}
-                                                            </button>
-                                                            {isMods && (
-                                                                <button
-                                                                    type="button"
-                                                                    className="ghost folder-pick-btn"
-                                                                    disabled={isBusy}
-                                                                    onClick={() => applyModsDirFromBrowser(entry.path)}
-                                                                >
-                                                                    Select
-                                                                </button>
-                                                            )}
-                                                        </li>
-                                                    );
-                                                })
-                                            )}
-                                        </ul>
-
-                                        <div className="folder-browser-footer">
-                                            <button
-                                                type="button"
-                                                className={looksLikeModsTarget ? 'primary' : 'secondary'}
-                                                disabled={isBusy || folderLoading || !folderListing?.currentPath}
-                                                onClick={() => applyModsDirFromBrowser(folderListing?.currentPath)}
-                                            >
-                                                Use this folder
-                                            </button>
-                                            <button
-                                                type="button"
-                                                className="ghost"
-                                                disabled={isBusy}
-                                                onClick={() =>
-                                                    selectDirectory(
-                                                        'Select mods folder',
-                                                        folderListing?.currentPath || '',
-                                                        'modsDir'
-                                                    )
-                                                }
-                                            >
-                                                OS Dialog
-                                            </button>
-                                        </div>
-                                    </div>
-                                ) : null
-                            }
-                            onChange={updateConfig('modsDir')}
-                            onSelect={() => selectDirectory('Select mods folder', '', 'modsDir')}
-                        />
-
-                        <DirectoryField
-                            id="backupDir"
-                            label="Backup folder"
-                            value={config.backupDir}
-                            placeholder="/path/to/backup"
-                            buttonLabel="Choose backup folder"
-                            disabled={isBusy}
-                            note={backupFolderFeedback.text}
-                            noteKind={backupFolderFeedback.kind}
-                            onChange={updateConfig('backupDir')}
-                            onSelect={() => selectDirectory('Select backup folder', config.backupDir, 'backupDir')}
-                        />
-
-                        <div className="field-group">
-                            <div className="field">
-                                <label htmlFor="targetVersion">Target Minecraft version</label>
-                                <input
-                                    ref={targetVersionRef}
-                                    id="targetVersion"
-                                    type="text"
-                                    className="mono-input"
-                                    list="mc-version-suggestions"
-                                    value={config.targetVersion}
-                                    disabled={isBusy}
-                                    aria-invalid={Boolean(fieldErrors.targetVersion)}
-                                    aria-describedby={fieldErrors.targetVersion ? 'targetVersion-error' : undefined}
-                                    onChange={updateConfig('targetVersion')}
-                                    placeholder="e.g. 1.21.1"
-                                />
-                                <datalist id="mc-version-suggestions">
-                                    {versionSuggestions.map((version) => (
-                                        <option key={version} value={version} />
-                                    ))}
-                                </datalist>
-                                {targetVersionWarning && !fieldErrors.targetVersion && (
-                                    <span className="field-note field-warning">{targetVersionWarning}</span>
-                                )}
-                                {fieldErrors.targetVersion && (
-                                    <p id="targetVersion-error" className="field-error" role="alert">
-                                        {fieldErrors.targetVersion}
-                                    </p>
-                                )}
-                            </div>
-                            <div className="field">
-                                <label htmlFor="loader">Loader</label>
-                                <select
-                                    id="loader"
-                                    value={config.loader}
-                                    disabled={isBusy}
-                                    onChange={updateConfig('loader')}
-                                >
-                                    {loaderOptions.map((option) => (
-                                        <option key={option.value} value={option.value}>
-                                            {option.label}
-                                        </option>
-                                    ))}
-                                </select>
-                            </div>
-                        </div>
-
-                        <label className="toggle">
-                            <input
-                                type="checkbox"
-                                checked={config.autoRestore}
-                                disabled={isBusy}
-                                onChange={updateConfig('autoRestore')}
-                            />
-                            <span>Auto-restore backed-up mods when compatible versions appear</span>
-                        </label>
-
-                        <div className="settings-footer">
-                            <span className="shortcut-hint">
-                                Shortcuts: {saveShortcut} saves · / searches mods · Esc closes confirm
-                            </span>
-                            <details className="help-disclosure">
-                                <summary>How matching &amp; backups work</summary>
-                                <p className="help-copy">
-                                    Mods are matched on Modrinth by file SHA-1. Enter a full Minecraft release like <code>1.21.1</code>. Mods missing from Modrinth are skipped; incompatible mods move to Backup folder and restore automatically when compatible versions release.
-                                </p>
-                            </details>
-                        </div>
-                    </div>
-                </section>
-
-                <section className="panel workspace-panel" aria-labelledby="mods-heading">
-                    <div className="panel-header">
-                        <h2 id="mods-heading">Mods</h2>
-                        <div className="panel-actions">
-                            <button
-                                type="button"
-                                className={buttonStyleFor('scan')}
-                                onClick={runScan}
-                                disabled={isBusy}
-                            >
-                                {isScanning ? 'Scanning...' : 'Scan'}
-                            </button>
-                            <button
-                                type="button"
-                                className={buttonStyleFor('resolve')}
-                                onClick={resolveMods}
-                                disabled={isBusy}
-                            >
-                                {isResolving ? 'Checking...' : 'Check Updates'}
-                            </button>
-                            <button
-                                type="button"
-                                className={buttonStyleFor('update')}
-                                onClick={requestUpdate}
-                                title={
-                                    isUpdateReady
-                                        ? 'Apply updates and move incompatible mods to backup'
-                                        : 'Run Check Updates first'
-                                }
-                                disabled={isBusy || !isUpdateReady}
-                            >
-                                {isUpdating ? 'Updating...' : 'Update'}
-                            </button>
-                            {(isResolving || isUpdating) && (
-                                <button type="button" className="danger" onClick={cancelActiveOperation}>
-                                    Cancel
-                                </button>
-                            )}
-                        </div>
-                    </div>
-
-                    <p className="workflow-note">
-                        Scan and Check Updates are read-only previews. Update replaces compatible mods and moves incompatible ones to Backup folder.
-                    </p>
-
-                    {(isResolving || isUpdating) && (
-                        <div className="progress inline-progress" role="status" aria-live="polite">
+                <div className="banner-stack">
+                    {(isResolving || isUpdating || isInstallingDeps) && (
+                        <div className="inline-progress" role="status" aria-live="polite">
                             <div className="progress-bar">
                                 <div className="progress-fill" style={{ width: `${progressPercent}%` }} />
                             </div>
                             <div className="progress-meta">
-                                <span className="progress-message">{progress.message || 'Working...'}</span>
-                                <span className="progress-pct">
+                                <span>{progress.message || 'Working...'}</span>
+                                <span>
                                     {progress.total ? `${progress.current}/${progress.total} (${progressPercent}%)` : '—'}
                                 </span>
                             </div>
                         </div>
                     )}
 
+                    {isScanStale ? (
+                        <div className="notice-card warning" role="status">
+                            <div className="notice-content">
+                                <strong>Mods folder changed</strong>
+                                <p className="notice-sub">Run Scan or Check Updates to refresh the list for the selected directory.</p>
+                            </div>
+                            <button type="button" className="ghost small-btn" onClick={runScan} disabled={isBusy}>
+                                Scan now
+                            </button>
+                        </div>
+                    ) : (
+                        resolvedKey &&
+                        !isResolvedCurrent && (
+                            <div className="notice-card warning" role="status">
+                                <div className="notice-content">
+                                    <strong>Target settings changed</strong>
+                                    <p className="notice-sub">Run Check Updates again so compatibility and dependency checks match {config.targetVersion.trim() || 'your target'} ({loaderLabel}).</p>
+                                </div>
+                                <button type="button" className="ghost small-btn" onClick={resolveMods} disabled={isBusy}>
+                                    Check Updates
+                                </button>
+                            </div>
+                        )
+                    )}
+
+                    {isResolvedCurrent && preflightCounts.conflicts > 0 && (
+                        <div className="notice-card errors" role="alert">
+                            <div className="action-error-row">
+                                <div className="notice-content">
+                                    <strong>{pluralize(preflightCounts.conflicts, 'mod conflict')} detected</strong>
+                                    <p className="notice-sub">
+                                        Resolve highlighted incompatible mods before launching Minecraft to prevent a startup crash.
+                                    </p>
+                                </div>
+                                <button
+                                    type="button"
+                                    className="ghost small-btn"
+                                    onClick={() => setStatusFilter('conflicts')}
+                                >
+                                    Show conflicts
+                                </button>
+                            </div>
+                        </div>
+                    )}
+
+                    {missingDeps.length > 0 && (
+                        <div className="notice-card deps" role="region" aria-label="Missing required dependencies">
+                            <div className="notice-content">
+                                <strong>
+                                    {pluralize(missingDeps.length, 'missing required dependency', 'missing required dependencies')}
+                                </strong>
+                                <p className="notice-sub">
+                                    Required mods not found in your mods folder. Install now or let Update download them automatically.
+                                </p>
+                                <div className="dep-chips">
+                                    {missingDeps.map((dep) => (
+                                        <span key={dep.projectId} className="dep-chip">
+                                            <span>
+                                                {dep.projectName || dep.projectId}
+                                                {dep.versionNumber ? ` (${dep.versionNumber})` : ''}
+                                            </span>
+                                            {dep.requiredBy?.length > 0 && (
+                                                <span className="dep-chip-owner">for {dep.requiredBy.join(', ')}</span>
+                                            )}
+                                            {dep.error && <span className="list-sub error">· {dep.error}</span>}
+                                        </span>
+                                    ))}
+                                </div>
+                            </div>
+                            {downloadableDepsCount > 0 && (
+                                <button
+                                    type="button"
+                                    className="primary small-btn"
+                                    disabled={isBusy}
+                                    onClick={installMissingDependencies}
+                                >
+                                    {isInstallingDeps ? 'Installing...' : `Install Dependencies (${downloadableDepsCount})`}
+                                </button>
+                            )}
+                        </div>
+                    )}
+
                     {actionError && (
-                        <div className="errors action-error" role="alert">
+                        <div className="notice-card errors" role="alert">
                             <div className="action-error-row">
                                 <span>{actionError.message}</span>
                                 <div className="action-error-buttons">
                                     {actionError.retry && (
-                                        <button type="button" className="ghost" onClick={retryFailedAction} disabled={isBusy}>
+                                        <button type="button" className="ghost small-btn" onClick={retryFailedAction} disabled={isBusy}>
                                             {actionError.retryLabel || 'Try again'}
                                         </button>
                                     )}
                                     <button
                                         type="button"
-                                        className="ghost"
+                                        className="ghost small-btn"
                                         onClick={() => setActionError(null)}
                                     >
                                         Dismiss
@@ -1244,122 +1237,29 @@ function App() {
                             role="region"
                             aria-label="Confirm mod update"
                         >
-                            <p className="preflight-title">
-                                Apply changes for Minecraft {config.targetVersion.trim()} ({config.loader})?
-                            </p>
-                            <p className="preflight-summary">
-                                {scan.mods.length === 0
-                                    ? `Mods folder is empty. Update will check ${pluralize(backupCount, 'backed-up mod')} for restore.`
-                                    : `${preflightCounts.updates} to update · ${preflightCounts.backup} incompatible → Backup · ${preflightCounts.upToDate} up to date · ${preflightCounts.unmatched} unmatched${
-                                        config.autoRestore && backupCount > 0
-                                            ? ` · checks ${pluralize(backupCount, 'backed-up mod')} for restore`
-                                            : ''
-                                    }`}
-                            </p>
-                            <div className="panel-actions">
-                                <button type="button" className="primary" onClick={confirmUpdate} disabled={isBusy}>
+                            <div>
+                                <p className="preflight-title">
+                                    Apply changes for Minecraft {config.targetVersion.trim()} ({loaderLabel})?
+                                </p>
+                                <p className="preflight-summary">
+                                    {scan.mods.length === 0
+                                        ? `Mods folder is empty. Update will check ${pluralize(backupCount, 'backed-up mod')} for restore.`
+                                        : `${preflightCounts.updates} to update · ${preflightCounts.compat} compat fixes · ${preflightCounts.backup} → backup · ${downloadableDepsCount} dependencies added · ${preflightCounts.upToDate} up to date · ${preflightCounts.conflicts} conflicts`}
+                                </p>
+                            </div>
+                            <div className="action-error-buttons">
+                                <button type="button" className="primary small-btn" onClick={confirmUpdate} disabled={isBusy}>
                                     Confirm Update
                                 </button>
                                 <button
                                     type="button"
-                                    className="ghost"
+                                    className="ghost small-btn"
                                     onClick={() => setConfirmingUpdate(false)}
                                     disabled={isBusy}
                                 >
                                     Cancel
                                 </button>
                             </div>
-                        </div>
-                    )}
-
-                    <div className="meta">
-                        <span>{pluralize(scan.mods.length, 'mod')}</span>
-                        {backupCount > 0 && (
-                            <button
-                                type="button"
-                                className={`backup-toggle ${showBackups ? 'active' : ''}`}
-                                aria-expanded={showBackups}
-                                aria-controls="backup-mods-panel"
-                                onClick={() => setShowBackups((prev) => !prev)}
-                            >
-                                <span>Backed-up mods ({backupCount})</span>
-                            </button>
-                        )}
-                        <span>{pluralize(scan.errors.length, 'error')}</span>
-                        {isResolvedCurrent && (
-                            <span className="preflight-counts">
-                                {preflightCounts.updates} to update · {preflightCounts.backup} to backup · {preflightCounts.upToDate} up to date · {preflightCounts.unmatched} unmatched
-                            </span>
-                        )}
-                        {isScanStale ? (
-                            <span className="stale-note">Mods folder changed — run Scan or Check Updates again</span>
-                        ) : (
-                            resolvedKey &&
-                            !isResolvedCurrent && (
-                                <span className="stale-note">Settings changed — run Check Updates again</span>
-                            )
-                        )}
-                    </div>
-
-                    {showBackups && backupCount > 0 && (
-                        <div id="backup-mods-panel" className="backup-drawer" role="region" aria-label="Backed-up mods">
-                            <div className="backup-drawer-header">
-                                <h3>Backed-up mods ({backupCount})</h3>
-                                <button
-                                    type="button"
-                                    className="ghost dismiss-updates"
-                                    onClick={() => setShowBackups(false)}
-                                >
-                                    Close
-                                </button>
-                            </div>
-                            {backupMods.length > 0 ? (
-                                <ul>
-                                    {backupMods.map((entry) => (
-                                        <li key={entry.path || entry.fileName}>
-                                            <span className="backup-file">{entry.fileName}</span>
-                                            <span className="chip">{formatFileSize(entry.size)}</span>
-                                        </li>
-                                    ))}
-                                </ul>
-                            ) : (
-                                <p className="backup-empty">Run Scan or Refresh diagnostics to list backed-up files.</p>
-                            )}
-                        </div>
-                    )}
-
-                    {scan.mods.length > 0 && (
-                        <div className="list-toolbar">
-                            <input
-                                ref={searchInputRef}
-                                type="search"
-                                className="list-search"
-                                value={searchQuery}
-                                onChange={(e) => setSearchQuery(e.target.value)}
-                                placeholder="Filter mods by name... (/)"
-                                aria-label="Filter mods by name"
-                            />
-                            {isResolvedCurrent && (
-                                <div className="filter-pills" role="group" aria-label="Filter mods by status">
-                                    {[
-                                        ['all', `All (${scan.mods.length})`],
-                                        ['updates', `Updates (${preflightCounts.updates})`],
-                                        ['backup', `Backup (${preflightCounts.backup})`],
-                                        ['uptodate', `Up to date (${preflightCounts.upToDate})`],
-                                        ['unmatched', `Unmatched (${preflightCounts.unmatched})`],
-                                    ].map(([key, label]) => (
-                                        <button
-                                            key={key}
-                                            type="button"
-                                            className={`filter-pill ${statusFilter === key ? 'active' : ''}`}
-                                            aria-pressed={statusFilter === key}
-                                            onClick={() => setStatusFilter(key)}
-                                        >
-                                            {label}
-                                        </button>
-                                    ))}
-                                </div>
-                            )}
                         </div>
                     )}
 
@@ -1372,7 +1272,7 @@ function App() {
                                 <h3>Last update results</h3>
                                 <button
                                     type="button"
-                                    className="ghost dismiss-updates"
+                                    className="ghost small-btn"
                                     onClick={() => setUpdateResult(emptyUpdateResult)}
                                 >
                                     Dismiss
@@ -1380,183 +1280,617 @@ function App() {
                             </div>
                             <ul>
                                 {updateResult.actions.map((action, index) => (
-                                    <li key={`${action.fileName}-${index}`} className={`action ${action.action}`}>
+                                    <li key={`${action.fileName}-${index}`} className={`action-row ${action.action}`}>
                                         <span className="action-file">{action.fileName}</span>
                                         <span className="action-msg">
                                             <span className="action-badge">{getActionLabel(action.action)}</span>
-                                            {action.message ? ` · ${action.message}` : ''}
+                                            {action.toVersion ? `${action.toVersion} · ` : ''}
+                                            {action.message}
                                         </span>
                                     </li>
                                 ))}
                             </ul>
                         </div>
                     )}
+                </div>
 
-                    <div className="list">
-                        {scan.mods.length === 0 ? (
-                            <div className="empty">
-                                {backupCount > 0 ? (
-                                    <div className="empty-filtered">
-                                        <p>
-                                            No active mods found in Mods folder. {pluralize(backupCount, 'mod')} currently in Backup folder.
-                                        </p>
-                                        {!showBackups && (
+                <div className="workbench-toolbar">
+                    <div className="toolbar-left">
+                        {scan.mods.length > 0 && (
+                            <input
+                                ref={searchInputRef}
+                                type="search"
+                                className="list-search"
+                                value={searchQuery}
+                                onChange={(e) => setSearchQuery(e.target.value)}
+                                placeholder="Filter mods... (/)"
+                                aria-label="Filter mods by name"
+                            />
+                        )}
+                        {scan.mods.length > 0 && (
+                            <div className="filter-pills" role="group" aria-label="Filter mods by status">
+                                {[
+                                    ['all', `All (${scan.mods.length})`, true],
+                                    ['updates', `Updates (${preflightCounts.updates})`, true],
+                                    ['compat', `Compat Fixes (${preflightCounts.compat})`, preflightCounts.compat > 0 || statusFilter === 'compat'],
+                                    ['conflicts', `Conflicts (${preflightCounts.conflicts})`, preflightCounts.conflicts > 0 || statusFilter === 'conflicts'],
+                                    ['backup', `Backup (${preflightCounts.backup})`, true],
+                                    ['uptodate', `Up to date (${preflightCounts.upToDate})`, true],
+                                    ['unmatched', `Unmatched (${preflightCounts.unmatched})`, true],
+                                ]
+                                    .filter(([, , show]) => show)
+                                    .map(([key, label]) => {
+                                        const filterDisabled = key !== 'all' && !isResolvedCurrent;
+                                        return (
                                             <button
+                                                key={key}
                                                 type="button"
-                                                className="ghost"
-                                                onClick={() => setShowBackups(true)}
+                                                className={`filter-pill ${statusFilter === key ? 'active' : ''}`}
+                                                aria-pressed={statusFilter === key}
+                                                disabled={filterDisabled}
+                                                title={filterDisabled ? 'Run Check Updates to filter by status' : undefined}
+                                                onClick={() => setStatusFilter(key)}
                                             >
-                                                Inspect backed-up mods ({backupCount})
+                                                {label}
                                             </button>
+                                        );
+                                    })}
+                            </div>
+                        )}
+                    </div>
+                    <div className="meta">
+                        <span>{pluralize(scan.mods.length, 'mod')}</span>
+                        <span>{pluralize(scan.errors.length, 'error')}</span>
+                    </div>
+                </div>
+
+                <div className="manifest-list">
+                    {scan.mods.length === 0 ? (
+                        <div className="empty-state">
+                            {!config.modsDir.trim() ? (
+                                <>
+                                    <p>
+                                        Choose your Minecraft mods folder from your OS config directory to scan installed mods and check compatibility.
+                                    </p>
+                                    <div className="empty-actions">
+                                        <button type="button" className="primary" onClick={openOSConfigBrowser}>
+                                            Browse OS Config Folder
+                                        </button>
+                                        <button type="button" className="ghost" onClick={() => openDrawer('settings')}>
+                                            Open Settings
+                                        </button>
+                                    </div>
+                                </>
+                            ) : backupCount > 0 ? (
+                                <>
+                                    <p>
+                                        No active mods found in Mods folder. {pluralize(backupCount, 'mod')} currently staged in Backups.
+                                    </p>
+                                    <div className="empty-actions">
+                                        <button type="button" className="ghost" onClick={() => openDrawer('backups')}>
+                                            Inspect Backups ({backupCount})
+                                        </button>
+                                        <button type="button" className="primary" onClick={runScan} disabled={isBusy}>
+                                            Scan Folder
+                                        </button>
+                                    </div>
+                                </>
+                            ) : (
+                                <>
+                                    <p>
+                                        {hasScanned
+                                            ? 'No .jar mods found in the configured Mods folder.'
+                                            : 'Click Scan to inspect local .jar files, then Check Updates to verify Modrinth versions and inter-mod compatibility.'}
+                                    </p>
+                                    <div className="empty-actions">
+                                        <button type="button" className="primary" onClick={runScan} disabled={isBusy}>
+                                            Scan Mods
+                                        </button>
+                                        <button type="button" className="ghost" onClick={openOSConfigBrowser}>
+                                            Change Folder
+                                        </button>
+                                    </div>
+                                </>
+                            )}
+                        </div>
+                    ) : filteredMods.length === 0 ? (
+                        <div className="empty-state">
+                            <p>No mods match the current search or status filter.</p>
+                            <button
+                                type="button"
+                                className="ghost"
+                                onClick={() => {
+                                    setSearchQuery('');
+                                    setStatusFilter('all');
+                                }}
+                            >
+                                Reset filters
+                            </button>
+                        </div>
+                    ) : (
+                        filteredMods.map((mod) => {
+                            const postAction = postUpdateActions[mod.fileName];
+                            const showShaDiagnostic = Boolean(!mod.match && mod.error);
+                            return (
+                                <div key={mod.path} className="list-item" title={`SHA1 ${mod.sha1}`}>
+                                    <div className="mod-identity">
+                                        <div className="list-title">{mod.fileName}</div>
+                                        {mod.match && (
+                                            <div className="mod-match-sub">
+                                                Modrinth {mod.match.versionNumber} · {mod.match.name}
+                                            </div>
                                         )}
                                     </div>
-                                ) : (
-                                    'No mods scanned yet. Choose your Mods folder and click Scan.'
+
+                                    <div className="mod-status-col">
+                                        {!mod.match && !mod.error && !postAction && (
+                                            <div className="list-sub">
+                                                {isScanStale
+                                                    ? 'Mods folder changed — run Scan to refresh'
+                                                    : 'Ready to check compatibility'}
+                                            </div>
+                                        )}
+                                        {!mod.match && !mod.error && postAction && (
+                                            <div className={`list-sub post-action ${postAction.action}`}>
+                                                {getActionLabel(postAction.action)}
+                                                {postAction.toVersion ? ` → ${postAction.toVersion}` : ''}
+                                                {postAction.message ? ` · ${postAction.message}` : ''}
+                                            </div>
+                                        )}
+                                        {mod.update && isResolvedCurrent && (
+                                            <div
+                                                className={`list-sub ${
+                                                    mod.update.isUpdate
+                                                        ? mod.update.reason
+                                                            ? 'compat'
+                                                            : 'update'
+                                                        : 'uptodate'
+                                                }`}
+                                            >
+                                                {mod.update.isUpdate
+                                                    ? mod.update.reason
+                                                        ? `Switch → ${mod.update.versionNumber} (${mod.update.reason})`
+                                                        : `Update available → ${mod.update.versionNumber}`
+                                                    : `Up to date for ${resolvedTargetVersion || config.targetVersion.trim()}`}
+                                            </div>
+                                        )}
+                                        {mod.update && !isResolvedCurrent && (
+                                            <div className="list-sub stale">
+                                                Checked for {resolvedTargetVersion || 'previous target'} — run Check Updates again
+                                            </div>
+                                        )}
+                                        {isResolvedCurrent && mod.match && !mod.update && !mod.error && (
+                                            <div className="list-sub backup">
+                                                No compatible release for {resolvedTargetVersion || config.targetVersion.trim()} — moves to backup on Update
+                                            </div>
+                                        )}
+                                        {!isResolvedCurrent && mod.match && !mod.update && !mod.error && (
+                                            <div className="list-sub stale">
+                                                Checked for {resolvedTargetVersion || 'previous target'} — compatibility may differ
+                                            </div>
+                                        )}
+                                        {mod.error && (
+                                            <div className="list-sub error">
+                                                {mod.error === 'Not found on Modrinth'
+                                                    ? 'Not on Modrinth — skipped on Update'
+                                                    : mod.error}
+                                            </div>
+                                        )}
+                                        {showShaDiagnostic && (
+                                            <details className="sha-disclosure">
+                                                <summary>SHA-1 diagnostic</summary>
+                                                <div className="sha-detail-row">
+                                                    <span className="list-sha">SHA1 {mod.sha1}</span>
+                                                    <button
+                                                        type="button"
+                                                        className="ghost sha-copy-btn"
+                                                        aria-label={`Copy SHA-1 for ${mod.fileName}`}
+                                                        onClick={() => copySha1(mod.fileName, mod.sha1)}
+                                                    >
+                                                        {copiedShaFile === mod.fileName ? 'Copied' : 'Copy SHA-1'}
+                                                    </button>
+                                                </div>
+                                            </details>
+                                        )}
+                                    </div>
+
+                                    <div className="chip">{formatFileSize(mod.size)}</div>
+                                </div>
+                            );
+                        })
+                    )}
+                </div>
+            </main>
+
+            {activeDrawer === 'settings' && (
+                <div
+                    className="drawer-backdrop"
+                    onClick={(e) => {
+                        if (e.target === e.currentTarget && !isBusy) closeDrawer();
+                    }}
+                >
+                    <section
+                        className="drawer-panel"
+                        role="dialog"
+                        aria-modal="true"
+                        aria-labelledby="settings-heading"
+                    >
+                        <div className="drawer-header">
+                            <div className="drawer-title-group">
+                                <h2 id="settings-heading">Settings</h2>
+                                {isDirty && <span className="dirty-badge">Unsaved changes</span>}
+                                {!isDirty && savedLocally && (
+                                    <span className="save-badge" role="status">Saved</span>
                                 )}
                             </div>
-                        ) : filteredMods.length === 0 ? (
-                            <div className="empty empty-filtered">
-                                <p>No mods match the current filter.</p>
-                                <button
-                                    type="button"
-                                    className="ghost"
-                                    onClick={() => {
-                                        setSearchQuery('');
-                                        setStatusFilter('all');
-                                    }}
-                                >
-                                    Reset filters
-                                </button>
-                            </div>
-                        ) : (
-                            filteredMods.map((mod) => {
-                                const postAction = postUpdateActions[mod.fileName];
-                                const showShaDiagnostic = Boolean(!mod.match && mod.error);
-                                return (
-                                    <div key={mod.path} className="list-item" title={`SHA1 ${mod.sha1}`}>
-                                        <div>
-                                            <div className="list-title">{mod.fileName}</div>
-                                            {!mod.match && !mod.error && !postAction && (
-                                                <div className="list-sub">
-                                                    {isScanStale
-                                                        ? 'Mods folder changed — run Scan to refresh'
-                                                        : 'Ready to check compatibility'}
-                                                </div>
-                                            )}
-                                            {!mod.match && !mod.error && postAction && (
-                                                <div className={`list-sub post-action ${postAction.action}`}>
-                                                    {getActionLabel(postAction.action)}
-                                                    {postAction.toVersion ? ` → ${postAction.toVersion}` : ''}
-                                                    {postAction.message ? ` · ${postAction.message}` : ''}
-                                                </div>
-                                            )}
-                                            {mod.match && (
-                                                <div className="list-sub">
-                                                    Modrinth {mod.match.versionNumber} · {mod.match.name}
-                                                </div>
-                                            )}
-                                            {mod.update && isResolvedCurrent && (
-                                                <div className={`list-sub ${mod.update.isUpdate ? 'update' : 'uptodate'}`}>
-                                                    {mod.update.isUpdate
-                                                        ? `Update available → ${mod.update.versionNumber}`
-                                                        : `Up to date for ${resolvedTargetVersion || config.targetVersion.trim()}`}
-                                                </div>
-                                            )}
-                                            {mod.update && !isResolvedCurrent && (
-                                                <div className="list-sub stale">
-                                                    Checked for {resolvedTargetVersion || 'previous settings'} — run Check Updates again
-                                                </div>
-                                            )}
-                                            {isResolvedCurrent && mod.match && !mod.update && (
-                                                <div className="list-sub backup">
-                                                    No compatible release for {resolvedTargetVersion || config.targetVersion.trim()} — moves to backup on Update
-                                                </div>
-                                            )}
-                                            {!isResolvedCurrent && mod.match && !mod.update && (
-                                                <div className="list-sub stale">
-                                                    Checked for {resolvedTargetVersion || 'previous settings'} — compatibility may differ
-                                                </div>
-                                            )}
-                                            {mod.error && (
-                                                <div className="list-sub error">
-                                                    {mod.error === 'Not found on Modrinth'
-                                                        ? 'Not on Modrinth — skipped on Update'
-                                                        : mod.error}
-                                                </div>
-                                            )}
-                                            {showShaDiagnostic && (
-                                                <details className="sha-disclosure">
-                                                    <summary>SHA-1 diagnostic</summary>
-                                                    <div className="sha-detail-row">
-                                                        <span className="list-sub list-sha">SHA1 {mod.sha1}</span>
-                                                        <button
-                                                            type="button"
-                                                            className="ghost sha-copy-btn"
-                                                            aria-label={`Copy SHA-1 for ${mod.fileName}`}
-                                                            onClick={() => copySha1(mod.fileName, mod.sha1)}
-                                                        >
-                                                            {copiedShaFile === mod.fileName ? 'Copied' : 'Copy SHA-1'}
-                                                        </button>
-                                                    </div>
-                                                </details>
-                                            )}
-                                        </div>
-                                        <div className="chip">{formatFileSize(mod.size)}</div>
-                                    </div>
-                                );
-                            })
-                        )}
-                    </div>
-                </section>
+                            <button
+                                ref={drawerCloseRef}
+                                type="button"
+                                className="ghost small-btn"
+                                onClick={closeDrawer}
+                                disabled={isBusy}
+                            >
+                                Close
+                            </button>
+                        </div>
 
-                <details className="panel full diagnostics-details">
-                    <summary className="diagnostics-summary">
-                        <span className="diagnostics-title">
-                            <svg className="diagnostics-chevron" viewBox="0 0 24 24" aria-hidden="true">
-                                <path d="m9 6 6 6-6 6" />
-                            </svg>
-                            System Diagnostics
-                        </span>
-                        <span className="diagnostics-hint">
-                            Config &amp; environment
-                        </span>
-                    </summary>
-                    <div className="diagnostics-body">
-                        {diagnostics ? (
-                            <div className="diagnostics-grid">
-                                <div>
-                                    <span className="diag-label">Config file</span>
-                                    <span className="diag-value mono">{diagnostics.configPath || '—'}</span>
-                                </div>
-                                <div>
-                                    <span className="diag-label">Platform</span>
-                                    <span className="diag-value mono">{diagnostics.goOS}/{diagnostics.goArch}</span>
-                                </div>
-                                <div>
-                                    <span className="diag-label">Saved loader</span>
-                                    <span className="diag-value">{diagnostics.loader || '—'}</span>
-                                </div>
-                                <div>
-                                    <span className="diag-label">Auto-restore</span>
-                                    <span className="diag-value">{diagnostics.autoRestore ? 'On' : 'Off'}</span>
-                                </div>
-                                <div className="diagnostics-actions">
-                                    <button type="button" className="ghost" onClick={refreshDiagnostics} disabled={isBusy}>
-                                        Refresh
+                        <div className="drawer-body">
+                            <DirectoryField
+                                id="modsDir"
+                                label="Mods folder"
+                                value={config.modsDir}
+                                placeholder="/path/to/.minecraft/mods"
+                                buttonLabel="Choose mods folder from OS config root"
+                                disabled={isBusy}
+                                error={fieldErrors.modsDir}
+                                inputRef={modsDirRef}
+                                headerAction={
+                                    <button
+                                        type="button"
+                                        className="field-mode-btn"
+                                        aria-expanded={browsingModsFolder}
+                                        disabled={isBusy}
+                                        onClick={toggleModsFolderBrowser}
+                                    >
+                                        {browsingModsFolder ? 'Type path' : 'Browse folders'}
                                     </button>
+                                }
+                                customBody={
+                                    browsingModsFolder ? (
+                                        <div className="folder-browser" role="region" aria-label="Mods folder navigator">
+                                            <div className="folder-shortcuts">
+                                                {(folderListing?.shortcuts || []).map((shortcut) => (
+                                                    <button
+                                                        key={shortcut.path}
+                                                        type="button"
+                                                        className={`folder-shortcut-btn ${
+                                                            folderListing?.currentPath === shortcut.path ? 'active' : ''
+                                                        }`}
+                                                        disabled={isBusy || folderLoading}
+                                                        onClick={() => loadFolderListing(shortcut.path)}
+                                                    >
+                                                        {shortcut.label}
+                                                    </button>
+                                                ))}
+                                                {folderListing?.parentPath && (
+                                                    <button
+                                                        type="button"
+                                                        className="folder-shortcut-btn"
+                                                        disabled={isBusy || folderLoading}
+                                                        onClick={() => loadFolderListing(folderListing.parentPath)}
+                                                    >
+                                                        Up
+                                                    </button>
+                                                )}
+                                            </div>
+
+                                            <div className="folder-current" title={folderListing?.currentPath || ''}>
+                                                <span className="folder-current-path">
+                                                    {folderListing?.currentPath || 'Loading OS config folder...'}
+                                                </span>
+                                                {folderListing?.hasJarFiles && (
+                                                    <span className="folder-mods-badge">.jar files</span>
+                                                )}
+                                            </div>
+
+                                            {folderError && (
+                                                <p className="field-error" role="alert">
+                                                    {folderError}
+                                                </p>
+                                            )}
+
+                                            <input
+                                                type="search"
+                                                className="folder-filter-input"
+                                                value={folderFilter}
+                                                disabled={isBusy}
+                                                onChange={(e) => setFolderFilter(e.target.value)}
+                                                placeholder="Filter subfolders..."
+                                                aria-label="Filter subfolders"
+                                            />
+
+                                            <ul className="folder-list" aria-label="Subfolders">
+                                                {folderLoading ? (
+                                                    <li className="folder-empty">Reading directory...</li>
+                                                ) : filteredFolders.length === 0 ? (
+                                                    <li className="folder-empty">
+                                                        {folderListing?.folders?.length
+                                                            ? 'No matching subfolders.'
+                                                            : 'No subfolders inside this directory.'}
+                                                    </li>
+                                                ) : (
+                                                    filteredFolders.map((entry) => {
+                                                        const isMods = entry.label.toLowerCase() === 'mods';
+                                                        return (
+                                                            <li key={entry.path} className="folder-entry">
+                                                                <button
+                                                                    type="button"
+                                                                    className="folder-entry-btn"
+                                                                    disabled={isBusy}
+                                                                    onClick={() => loadFolderListing(entry.path)}
+                                                                >
+                                                                    <span className="folder-entry-name">{entry.label}</span>
+                                                                    {isMods && <span className="folder-mods-badge">mods</span>}
+                                                                </button>
+                                                                {isMods && (
+                                                                    <button
+                                                                        type="button"
+                                                                        className="ghost folder-pick-btn"
+                                                                        disabled={isBusy}
+                                                                        onClick={() => applyModsDirFromBrowser(entry.path)}
+                                                                    >
+                                                                        Select
+                                                                    </button>
+                                                                )}
+                                                            </li>
+                                                        );
+                                                    })
+                                                )}
+                                            </ul>
+
+                                            <div className="folder-browser-footer">
+                                                <button
+                                                    type="button"
+                                                    className={looksLikeModsTarget ? 'primary' : 'secondary'}
+                                                    disabled={isBusy || folderLoading || !folderListing?.currentPath}
+                                                    onClick={() => applyModsDirFromBrowser(folderListing?.currentPath)}
+                                                >
+                                                    Use this folder
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    className="ghost"
+                                                    disabled={isBusy}
+                                                    onClick={() =>
+                                                        selectDirectory(
+                                                            'Select mods folder',
+                                                            folderListing?.currentPath || '',
+                                                            'modsDir'
+                                                        )
+                                                    }
+                                                >
+                                                    OS Dialog
+                                                </button>
+                                            </div>
+                                        </div>
+                                    ) : null
+                                }
+                                onChange={updateConfig('modsDir')}
+                                onSelect={() => selectDirectory('Select mods folder', '', 'modsDir')}
+                            />
+
+                            <DirectoryField
+                                id="backupDir"
+                                label="Backup folder"
+                                value={config.backupDir}
+                                placeholder="/path/to/backup"
+                                buttonLabel="Choose backup folder"
+                                disabled={isBusy}
+                                note={backupFolderFeedback.text}
+                                noteKind={backupFolderFeedback.kind}
+                                onChange={updateConfig('backupDir')}
+                                onSelect={() => selectDirectory('Select backup folder', config.backupDir, 'backupDir')}
+                            />
+
+                            <div className="field-group">
+                                <div className="field">
+                                    <label htmlFor="targetVersion">Target Minecraft version</label>
+                                    <input
+                                        ref={targetVersionRef}
+                                        id="targetVersion"
+                                        type="text"
+                                        className="mono-input"
+                                        list="mc-version-suggestions"
+                                        value={config.targetVersion}
+                                        disabled={isBusy}
+                                        aria-invalid={Boolean(fieldErrors.targetVersion)}
+                                        aria-describedby={fieldErrors.targetVersion ? 'targetVersion-error' : undefined}
+                                        onChange={updateConfig('targetVersion')}
+                                        placeholder="e.g. 26.3"
+                                    />
+                                    <datalist id="mc-version-suggestions">
+                                        {versionSuggestions.map((version) => (
+                                            <option key={version} value={version} />
+                                        ))}
+                                    </datalist>
+                                    {targetVersionWarning && !fieldErrors.targetVersion && (
+                                        <span className="field-note field-warning">{targetVersionWarning}</span>
+                                    )}
+                                    {fieldErrors.targetVersion && (
+                                        <p id="targetVersion-error" className="field-error" role="alert">
+                                            {fieldErrors.targetVersion}
+                                        </p>
+                                    )}
+                                </div>
+                                <div className="field">
+                                    <label htmlFor="loader">Loader</label>
+                                    <select
+                                        id="loader"
+                                        value={config.loader}
+                                        disabled={isBusy}
+                                        onChange={updateConfig('loader')}
+                                    >
+                                        {loaderOptions.map((option) => (
+                                            <option key={option.value} value={option.value}>
+                                                {option.label}
+                                            </option>
+                                        ))}
+                                    </select>
                                 </div>
                             </div>
-                        ) : (
-                            <div className="diagnostics-actions">
-                                <span className="diag-value">No diagnostics loaded.</span>
-                                <button type="button" className="ghost" onClick={refreshDiagnostics} disabled={isBusy}>
-                                    Refresh
+
+                            <label className="toggle">
+                                <input
+                                    type="checkbox"
+                                    checked={config.autoRestore}
+                                    disabled={isBusy}
+                                    onChange={updateConfig('autoRestore')}
+                                />
+                                <span>Auto-restore backed-up mods when compatible versions appear</span>
+                            </label>
+
+                            <details className="help-disclosure">
+                                <summary>How compatibility, dependencies &amp; backups work</summary>
+                                <p className="help-copy">
+                                    Check Updates matches mods by SHA-1, inspects inter-mod rules (preventing conflicts like incompatible Sodium/Iris pairings), and detects missing required dependencies. Incompatible mods move safely to Backup folder and restore when updates match.
+                                </p>
+                            </details>
+                        </div>
+
+                        <div className="drawer-footer">
+                            {isDirty ? (
+                                <button type="button" className="ghost" onClick={discardChanges} disabled={isBusy}>
+                                    Discard
                                 </button>
-                            </div>
-                        )}
-                    </div>
-                </details>
-            </main>
+                            ) : (
+                                <span className="status-shortcut-hint">Shortcut: {saveShortcut}</span>
+                            )}
+                            <button
+                                type="button"
+                                className={isDirty ? 'primary' : 'ghost'}
+                                title={`Save settings (${saveShortcut})`}
+                                onClick={saveConfig}
+                                disabled={isBusy || !isDirty}
+                            >
+                                {isSaving ? 'Saving...' : 'Save'}
+                            </button>
+                        </div>
+                    </section>
+                </div>
+            )}
+
+            {activeDrawer === 'backups' && (
+                <div
+                    className="drawer-backdrop"
+                    onClick={(e) => {
+                        if (e.target === e.currentTarget) closeDrawer();
+                    }}
+                >
+                    <section
+                        className="drawer-panel"
+                        role="dialog"
+                        aria-modal="true"
+                        aria-labelledby="backups-heading"
+                    >
+                        <div className="drawer-header">
+                            <h2 id="backups-heading">Backed-up mods ({backupCount})</h2>
+                            <button
+                                ref={drawerCloseRef}
+                                type="button"
+                                className="ghost small-btn"
+                                onClick={closeDrawer}
+                            >
+                                Close
+                            </button>
+                        </div>
+                        <div className="drawer-body">
+                            <p className="notice-sub">
+                                Incompatible mods moved out of your mods folder stay here and restore automatically during Update when Auto-restore is enabled and a compatible version exists.
+                            </p>
+                            {backupMods.length > 0 ? (
+                                <ul className="backup-list">
+                                    {backupMods.map((entry) => (
+                                        <li key={entry.path || entry.fileName}>
+                                            <span className="backup-file">{entry.fileName}</span>
+                                            <span className="chip">{formatFileSize(entry.size)}</span>
+                                        </li>
+                                    ))}
+                                </ul>
+                            ) : (
+                                <div className="empty-state">
+                                    <p>No backed-up mod files in Backup folder.</p>
+                                </div>
+                            )}
+                        </div>
+                    </section>
+                </div>
+            )}
+
+            {activeDrawer === 'diagnostics' && (
+                <div
+                    className="drawer-backdrop"
+                    onClick={(e) => {
+                        if (e.target === e.currentTarget) closeDrawer();
+                    }}
+                >
+                    <section
+                        className="drawer-panel"
+                        role="dialog"
+                        aria-modal="true"
+                        aria-labelledby="diagnostics-heading"
+                    >
+                        <div className="drawer-header">
+                            <h2 id="diagnostics-heading">System Diagnostics</h2>
+                            <button
+                                ref={drawerCloseRef}
+                                type="button"
+                                className="ghost small-btn"
+                                onClick={closeDrawer}
+                            >
+                                Close
+                            </button>
+                        </div>
+                        <div className="drawer-body">
+                            {diagnostics ? (
+                                <div className="diagnostics-grid">
+                                    <div className="diag-item">
+                                        <span className="diag-label">Config file</span>
+                                        <span className="diag-value mono">{diagnostics.configPath || '—'}</span>
+                                    </div>
+                                    <div className="diag-item">
+                                        <span className="diag-label">OS config folder</span>
+                                        <span className="diag-value mono">{diagnostics.configRootDir || '—'}</span>
+                                    </div>
+                                    <div className="diag-item">
+                                        <span className="diag-label">Platform</span>
+                                        <span className="diag-value mono">{diagnostics.goOS}/{diagnostics.goArch}</span>
+                                    </div>
+                                    <div className="diag-item">
+                                        <span className="diag-label">Saved loader</span>
+                                        <span className="diag-value">{diagnostics.loader || '—'}</span>
+                                    </div>
+                                    <div className="diag-item">
+                                        <span className="diag-label">Saved target version</span>
+                                        <span className="diag-value mono">{diagnostics.targetVersion || '—'}</span>
+                                    </div>
+                                    <div className="diag-item">
+                                        <span className="diag-label">Auto-restore</span>
+                                        <span className="diag-value">{diagnostics.autoRestore ? 'On' : 'Off'}</span>
+                                    </div>
+                                </div>
+                            ) : (
+                                <p className="notice-sub">No diagnostics loaded.</p>
+                            )}
+                        </div>
+                        <div className="drawer-footer">
+                            <span className="status-shortcut-hint">Reads config.json &amp; backup state</span>
+                            <button type="button" className="ghost" onClick={refreshDiagnostics} disabled={isBusy}>
+                                Refresh
+                            </button>
+                        </div>
+                    </section>
+                </div>
+            )}
         </div>
     );
 }

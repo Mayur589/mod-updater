@@ -25,6 +25,7 @@ export namespace main {
 	    name: string;
 	    versionNumber: string;
 	    isUpdate: boolean;
+	    reason?: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new ModrinthUpdate(source);
@@ -36,6 +37,7 @@ export namespace main {
 	        this.name = source["name"];
 	        this.versionNumber = source["versionNumber"];
 	        this.isUpdate = source["isUpdate"];
+	        this.reason = source["reason"];
 	    }
 	}
 	export class ModrinthMatch {
@@ -205,6 +207,30 @@ export namespace main {
 		}
 	}
 	
+	export class MissingDependency {
+	    projectId: string;
+	    projectName: string;
+	    versionId: string;
+	    versionNumber: string;
+	    fileName: string;
+	    requiredBy: string[];
+	    error?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new MissingDependency(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.projectId = source["projectId"];
+	        this.projectName = source["projectName"];
+	        this.versionId = source["versionId"];
+	        this.versionNumber = source["versionNumber"];
+	        this.fileName = source["fileName"];
+	        this.requiredBy = source["requiredBy"];
+	        this.error = source["error"];
+	    }
+	}
 	
 	
 	
@@ -213,6 +239,7 @@ export namespace main {
 	    errors: string[];
 	    backupCount: number;
 	    backupMods: ModEntry[];
+	    missingDependencies: MissingDependency[];
 	
 	    static createFrom(source: any = {}) {
 	        return new ScanResult(source);
@@ -224,6 +251,7 @@ export namespace main {
 	        this.errors = source["errors"];
 	        this.backupCount = source["backupCount"];
 	        this.backupMods = this.convertValues(source["backupMods"], ModEntry);
+	        this.missingDependencies = this.convertValues(source["missingDependencies"], MissingDependency);
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {

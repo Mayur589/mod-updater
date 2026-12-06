@@ -41,6 +41,7 @@ Direct folder-in-place mod updating with reversible backup and auto-restore—le
 
 - Product name: **Mod Updater** (`mod-updater`).
 - Existing visual assets: `build/appicon.png`, `build/windows/icon.ico`, and `frontend/src/assets/images/logo-universal.png`.
+- Standalone Canon Commitment: Keep Mod Updater as a clean, standalone desktop utility focused directly on browsing/selecting the OS config `mods` folder and managing updates, dependencies, and backups—without mimicking all-in-one game launchers.
 
 ## Evidence on Hand
 
